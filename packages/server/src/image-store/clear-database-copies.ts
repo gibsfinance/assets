@@ -63,7 +63,10 @@ export type ClearDatabaseCopiesSummary = {
   missingFiles: number
   /** Rows whose file is in the store but does not hash to the digest, or is not the recorded length. Left alone. */
   wrongFiles: number
-  /** Rows with a database copy and no digest. Left alone: run `images export` first. */
+  /**
+   * Rows that hold bytes in the database and have no digest. Left alone: run `images export` first.
+   * Link-only rows hold an empty value there, not bytes, so they are not counted.
+   */
   notExported: number
   /** Example `image_hash` values for each kind of file problem. */
   examples: { missingFiles: string[]; wrongFiles: string[] }
@@ -191,7 +194,7 @@ async function countNotExported(database: NonNullable<BackfillDependencies['data
   const [result] = (
     await database.execute<{ total: number }>(
       dsql`SELECT count(*)::int AS total FROM ${s.image}
-        WHERE ${s.image.content} IS NOT NULL AND ${s.image.contentSha256} IS NULL`,
+        WHERE octet_length(${s.image.content}) > 0 AND ${s.image.contentSha256} IS NULL`,
     )
   ).rows
   return result.total

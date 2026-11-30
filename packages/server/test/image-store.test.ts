@@ -344,8 +344,26 @@ test(
       })
       .onConflictDoNothing()
 
-    await clearDatabaseCopies({ dryRun: false, readImageBytesInDatabase: () => false })
+    // A link-only row holds an empty value, not bytes: it must not be reported as waiting for export.
+    const linkOnlyHash = hashBytes(Buffer.from('clear-database-copies-link-only-row'))
+    t.after(async () => {
+      await drizzle.delete(s.image).where(eq(s.image.imageHash, linkOnlyHash))
+    })
+    await drizzle
+      .insert(s.image)
+      .values({
+        imageHash: linkOnlyHash,
+        content: Buffer.alloc(0),
+        byteSize: 0,
+        uri: `${SOURCE}/clear-database-copies-link-only.png`,
+        ext: '.png',
+        mode: 'link',
+      })
+      .onConflictDoNothing()
 
+    const summary = await clearDatabaseCopies({ dryRun: false, readImageBytesInDatabase: () => false })
+
+    assert.strictEqual(summary.notExported, 0)
     assert.deepStrictEqual(await readRow(imageHash), {
       content: null,
       contentSha256: stored.sha256,
