@@ -1,5 +1,6 @@
 /**
- * Operator command for the image store: `export`, `verify`, `import` and `gc`.
+ * Operator command for the image store: `export`, `verify`, `import`, `gc`, `copy`, `resanitize`
+ * and `clear-database-copies`.
  * See `image-store/images-command.ts` for what each does; this file only wires it to the process.
  *
  *   node --import ./src/bin/register-hooks.ts ./src/bin/images.ts <command> [options]

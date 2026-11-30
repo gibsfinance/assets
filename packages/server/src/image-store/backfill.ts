@@ -6,7 +6,7 @@
  * All three operations are safe to run while the server and the collector are running, to
  * stop at any point, and to run again. None of them removes anything from the database: the
  * `content` column is left as it is, so a rollback to the previous release needs no data
- * movement at all. Reclaiming the space is a separate, later step (dropping the column).
+ * movement at all. The column stays. To reclaim the space, `images clear-database-copies` empties the duplicate copies, and then a plain `VACUUM image` lets Postgres reuse the space.
  */
 import { and, asc, eq, gt, isNull, sql as dsql } from 'drizzle-orm'
 import { getDrizzle, type DrizzleDB } from '../db/drizzle'

@@ -1,6 +1,6 @@
 /**
  * @module image-store/images-command
- * The `images` command line: `export`, `verify`, `import`, `gc`, `copy` and `resanitize`.
+ * The `images` command line: `export`, `verify`, `import`, `gc`, `copy`, `resanitize` and `clear-database-copies`.
  *
  * `bin/images.ts` only hands `process.argv` to {@link runImagesCommand} and sets the exit code
  * from what it returns. Parsing and dispatch live here so they can be tested.
@@ -10,6 +10,7 @@ import yargs from 'yargs'
 import config from '../../config'
 import { copyBlobs, DEFAULT_COPY_CONCURRENCY, type CopySummary } from './copy'
 import { resanitizeImages, type ResanitizeSummary } from './resanitize'
+import { clearDatabaseCopies, type ClearDatabaseCopiesSummary } from './clear-database-copies'
 import { createBlobStoreFromSpec } from './store-config'
 import { collectGarbage, DEFAULT_GRACE_PERIOD_MS, type GarbageCollectionSummary } from './garbage-collection'
 import {
@@ -37,6 +38,11 @@ export type ImagesOperations = {
     sleepMs: number
     onRewritten?: (imageHash: string) => void
   }) => Promise<ResanitizeSummary>
+  clearDatabaseCopies: (options: {
+    dryRun: boolean
+    batchSize: number
+    sleepMs: number
+  }) => Promise<ClearDatabaseCopiesSummary>
 }
 
 /** Where the command's output and errors go. Tests collect them. */
@@ -51,6 +57,7 @@ const realOperations: ImagesOperations = {
   importImages: (options) => importImages(options),
   collectGarbage: (options) => collectGarbage(options),
   resanitizeImages: (options) => resanitizeImages(options),
+  clearDatabaseCopies: (options) => clearDatabaseCopies(options),
   copyImages: ({ from, to, concurrency }) => {
     const context = { defaultLocalDirectory: config.imageStoreDirectory }
     return copyBlobs({
@@ -112,7 +119,7 @@ export async function runImagesCommand(
       .scriptName('images')
       .exitProcess(false)
       .strict()
-      .demandCommand(1, 'name a command: export, verify, import, gc, copy or resanitize')
+      .demandCommand(1, 'name a command: export, verify, import, gc, copy, resanitize or clear-database-copies')
       .command(
         'export',
         'copy the bytes of every image row into the image store and record digest and length; safe to stop and repeat',
@@ -230,6 +237,25 @@ export async function runImagesCommand(
             batchSize: argv['batch-size'] as number,
             sleepMs: argv['sleep-ms'] as number,
             ...(changedList ? { onRewritten: (imageHash: string) => appendLine(changedList, imageHash) } : {}),
+          })
+          report(summary)
+          if (!summary.ok) exitCode = 1
+        },
+      )
+      .command(
+        'clear-database-copies',
+        'empty the database copy of each image whose bytes are safely in the store, so VACUUM can reuse the space; refuses to run while IMAGE_BYTES_IN_DATABASE is true; a dry run unless --no-dry-run; exits 1 when a file is missing or wrong',
+        (command) =>
+          batchOptions(command).option('dry-run', {
+            type: 'boolean',
+            default: true,
+            describe: 'check every row and change nothing; pass --no-dry-run to clear',
+          }),
+        async (argv) => {
+          const summary = await operations.clearDatabaseCopies({
+            dryRun: argv['dry-run'] as boolean,
+            batchSize: argv['batch-size'] as number,
+            sleepMs: argv['sleep-ms'] as number,
           })
           report(summary)
           if (!summary.ok) exitCode = 1

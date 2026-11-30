@@ -39,6 +39,7 @@ Run it again to finish an interrupted copy. Use `--concurrency N` to set how man
 | `import` | Rollback. Copies bytes from the store back into the `content` column. |
 | `gc` | Garbage collection. It is a dry run unless you pass `--no-dry-run`. It keeps files younger than `--grace-days` (default 7). It deletes only through the store's `delete` function. |
 | `copy` | Moves every blob between two stores, as described above. |
+| `clear-database-copies` | Empties the duplicate copy of each image in the `image.content` column, once its file in the store checks out. It is a dry run unless you pass `--no-dry-run`. It refuses to run while `IMAGE_BYTES_IN_DATABASE` is `true`. See below. |
 | `resanitize` | Runs the current vector image sanitizer over every stored vector image. It is a dry run unless you pass `--no-dry-run`. It rewrites only the images whose cleaned bytes differ, and it exits with status 1 if a file is missing or the sanitizer refuses an image. See below. |
 
 `export`, `verify`, `import` and `gc` work on whichever store `IMAGE_STORE` names.
@@ -73,7 +74,34 @@ Keep it `true` until `images export` has filled the store from the existing rows
 
 A trigger in migration 0022 clears a digest that stops matching its bytes. That covers the previous release writing `content` during a rolling deploy.
 
-The `content` column will be dropped in a later migration, after production has run with the bytes switched off.
+The `content` column stays. Nothing drops it. See the next section for the copies that older rows still keep there.
+
+## Clearing the database copies
+
+Rows written before the store existed keep a second copy of their bytes in the `image.content` column. After `images export` has filled the store, and the setting is `false`, nothing reads that second copy. `images clear-database-copies` empties it.
+
+```sh
+yarn workspace server run start:images clear-database-copies                  # dry run: checks every row, changes nothing
+yarn workspace server run start:images clear-database-copies --no-dry-run     # empties the copies
+```
+
+The command:
+
+- Checks each row before it changes the row. The file must be in the store, hash to the row's digest, and have the row's length. A row that fails is left alone. Its `image_hash` is listed in `examples.missingFiles` or `examples.wrongFiles`, and the counts are in `missingFiles` and `wrongFiles`.
+- Empties a copy only while it still hashes to the row's digest. A row that changed while the command ran is counted as `skipped` and left alone.
+- Keeps the digest and the length on the row, so every reader still finds the bytes in the store.
+- Leaves a row that has a copy but no digest alone, and counts it as `notExported`. Run `images export` first.
+- Refuses to run while `IMAGE_BYTES_IN_DATABASE` is `true`. With that setting on, the server and the collector write the copies again, so clearing them would be undone. Set it to `false`, restart both, and run the command again. The refusal exits with status 1.
+- Accepts `--batch-size` and `--sleep-ms`, as `export` does.
+- Prints a summary as JSON. It exits with status 1 when a file is missing or wrong, and with status 0 otherwise.
+
+When the command has cleared the copies, free their space with a plain vacuum:
+
+```sql
+VACUUM image;
+```
+
+Do not run `VACUUM FULL`. It rewrites the whole table under a lock that blocks every read and write. Every image lookup reads that table, so the lock would stop image requests until the rewrite ends. A plain `VACUUM` marks the freed space for Postgres to reuse, and it does not block reads or writes. It usually does not return the space to the operating system.
 
 ## A typical move
 

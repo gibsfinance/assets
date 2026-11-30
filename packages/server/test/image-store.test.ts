@@ -13,6 +13,7 @@ import { getDrizzle } from '../src/db/drizzle'
 import * as s from '../src/db/schema'
 import { getImageStore, hashBytes } from '../src/image-store'
 import { exportImages, importImages, verifyImages } from '../src/image-store/backfill'
+import { clearDatabaseCopies } from '../src/image-store/clear-database-copies'
 import { collectGarbage } from '../src/image-store/garbage-collection'
 import { isDbAvailable } from './db-available'
 
@@ -316,5 +317,58 @@ test(
       const rolledBack = await readRow(row.imageHash)
       assert.deepStrictEqual(rolledBack.content, row.content)
     }
+  },
+)
+
+test(
+  'clear-database-copies empties a verified copy, and the row keeps its digest and length against the real trigger',
+  { skip },
+  async (t) => {
+    const drizzle = getDrizzle()
+    const bytes = Buffer.from('clear-database-copies test bytes')
+    const imageHash = hashBytes(Buffer.from('clear-database-copies-test-row'))
+    t.after(async () => {
+      await drizzle.delete(s.image).where(eq(s.image.imageHash, imageHash))
+    })
+    const stored = await getImageStore().put(bytes)
+    await drizzle
+      .insert(s.image)
+      .values({
+        imageHash,
+        content: bytes,
+        contentSha256: stored.sha256,
+        byteSize: stored.byteSize,
+        uri: `${SOURCE}/clear-database-copies.png`,
+        ext: '.png',
+        mode: 'save',
+      })
+      .onConflictDoNothing()
+
+    // A link-only row holds an empty value, not bytes: it must not be reported as waiting for export.
+    const linkOnlyHash = hashBytes(Buffer.from('clear-database-copies-link-only-row'))
+    t.after(async () => {
+      await drizzle.delete(s.image).where(eq(s.image.imageHash, linkOnlyHash))
+    })
+    await drizzle
+      .insert(s.image)
+      .values({
+        imageHash: linkOnlyHash,
+        content: Buffer.alloc(0),
+        byteSize: 0,
+        uri: `${SOURCE}/clear-database-copies-link-only.png`,
+        ext: '.png',
+        mode: 'link',
+      })
+      .onConflictDoNothing()
+
+    const summary = await clearDatabaseCopies({ dryRun: false, readImageBytesInDatabase: () => false })
+
+    assert.strictEqual(summary.notExported, 0)
+    assert.deepStrictEqual(await readRow(imageHash), {
+      content: null,
+      contentSha256: stored.sha256,
+      byteSize: stored.byteSize,
+    })
+    assert.ok(storeFileExists(stored.sha256))
   },
 )
