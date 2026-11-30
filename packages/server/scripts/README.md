@@ -116,3 +116,28 @@ under the statement time limit and an interrupted run keeps its progress. On
 staging on 2026-09-27 it removed 132,741 rows (about 2.9 GB of image content) in
 roughly four minutes. The table's disk size does not shrink until a vacuum; the
 space is reused by new rows.
+
+## Rehearsal: emptying the database copies of image bytes
+
+`rehearse-clear-database-copies.sh` runs the whole `images clear-database-copies` procedure on a
+throwaway database before anyone runs it on staging or production. It starts its own `postgres:16`
+container (port 5899, data in memory) and its own image store directory, so the development
+database is never touched, and removes both at the end.
+
+It rebuilds the state production is in (rows collected with `IMAGE_BYTES_IN_DATABASE=true`, then
+rows collected with it off), then runs `images verify --rehash`, the clear as a dry run and for
+real, a plain `VACUUM image`, and checks that:
+
+- no row lost its digest or length;
+- every stored image is served byte for byte as before;
+- a second clear finds nothing, a later collection writes no bytes to the database, and the
+  command refuses to run while `IMAGE_BYTES_IN_DATABASE` is on.
+
+```bash
+cd packages/server
+scripts/rehearse-clear-database-copies.sh                 # gibs,countries then honeyswap
+scripts/rehearse-clear-database-copies.sh gibs,countries pulsex
+```
+
+It needs Docker and network access for the remote provider. It exits non-zero at the first
+check that fails.
