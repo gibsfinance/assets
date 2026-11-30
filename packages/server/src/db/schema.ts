@@ -769,3 +769,45 @@ export const imageStoreCid = pgTable('image_store_cid', {
     .default(sql`CURRENT_TIMESTAMP`)
     .notNull(),
 })
+
+/**
+ * Every object this server has pinned to IPFS, by content identifier. `sha256` names the same
+ * bytes in the image store, so `/ipfs/:cid` can serve them from our own store and check them
+ * against the digest. `kind` says what the bytes are: `list-snapshot` in phase 1, and raster
+ * images and the notice file join it in phase 2.
+ */
+export const ipfsPublished = pgTable(
+  'ipfs_published',
+  {
+    cid: text().primaryKey().notNull(),
+    sha256: text().notNull(),
+    kind: text().notNull(),
+    byteSize: bigint('byte_size', { mode: 'number' }).notNull(),
+    publishedAt: timestamp('published_at', { precision: 3, withTimezone: true, mode: 'date' })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+  },
+  (table) => [index('ipfs_published_sha256_index').on(table.sha256)],
+)
+
+/**
+ * The IPFS snapshots of a token list, one row per snapshot. A list keeps its newest three pinned
+ * snapshots; an older one is unpinned, and `unpinned_at` says when. The row stays for history.
+ * `(list_id, sha256)` is unique: the same bytes are one snapshot of one list.
+ */
+export const listIpfsSnapshot = pgTable(
+  'list_ipfs_snapshot',
+  {
+    listId: text('list_id').notNull(),
+    sha256: text().notNull(),
+    cid: text().notNull(),
+    publishedAt: timestamp('published_at', { precision: 3, withTimezone: true, mode: 'date' })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+    unpinnedAt: timestamp('unpinned_at', { precision: 3, withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    unique('list_ipfs_snapshot_list_sha256_unique').on(table.listId, table.sha256),
+    index('list_ipfs_snapshot_list_id_index').on(table.listId, table.publishedAt),
+  ],
+)
