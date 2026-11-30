@@ -421,7 +421,7 @@ directory.
   its bytes, which covers the previous release writing `content` during a rolling deploy.
 - Operator command (`src/bin/images.ts`, `yarn workspace server run start:images <command>`): `export` (resumable, copies
   rows into the store), `verify [--rehash]` (exits 1 on any problem), `import` (rollback: bytes back into `content`),
-  `gc` (dry run unless `--no-dry-run`; keeps files younger than `--grace-days`, default 7), `copy --from <spec>
+  `gc` (dry run unless `--no-dry-run`; keeps files younger than `--grace-days`, default 7), `clear-database-copies [--no-dry-run] [--batch-size N] [--sleep-ms N]` (empties the `content` copy of each row whose store file checks out; a dry run unless `--no-dry-run`; refuses to run while `IMAGE_BYTES_IN_DATABASE` is true; exits 1 when a file is missing or wrong), `copy --from <spec>
   --to <spec> [--concurrency N]` (moves every blob between any two stores; resumable, since a blob the destination
   holds with the same length is skipped; each blob is hashed after reading and a mismatch is reported, never written;
   exits 1 on any problem), `resanitize [--no-dry-run] [--batch-size N] [--sleep-ms N] [--changed-list <path>]` (runs the
@@ -434,7 +434,7 @@ directory.
   file stays for `images gc`; safe to repeat because the sanitizer is idempotent; a refused row or a missing file is
   reported and makes it exit 1). `<spec>` is a kind name or the `IMAGE_STORE` JSON. All of these go through the
   `BlobStore` interface, so they work on whatever `IMAGE_STORE` names; `gc` deletes only through `delete`.
-- The `content` column is dropped in a later migration, after production has run with bytes off.
+- The `content` column stays. No migration drops it. Production runs with bytes off, so new rows have no copy in `content`. Older rows keep a duplicate copy there that nothing reads. `images clear-database-copies --no-dry-run` empties those duplicates, and then a plain `VACUUM image` (never `VACUUM FULL`, which locks the table every image lookup reads) lets Postgres reuse the space.
 
 ### Lists That Change Membership (jupiter)
 - `list_token` rows are only ever added, so a token leaves a list only when the list moves to a new

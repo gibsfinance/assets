@@ -18,6 +18,10 @@ vi.mock('./resanitize', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./resanitize')>()),
   resanitizeImages: vi.fn(async () => ({ ok: true, dryRun: true })),
 }))
+vi.mock('./clear-database-copies', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./clear-database-copies')>()),
+  clearDatabaseCopies: vi.fn(async () => ({ ok: true, dryRun: true })),
+}))
 vi.mock('./garbage-collection', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./garbage-collection')>()),
   collectGarbage: vi.fn(async () => ({ dryRun: true })),
@@ -33,6 +37,21 @@ const okCopy = {
   failed: 0,
   bytesCopied: 9,
   errors: [],
+  ok: true,
+}
+
+const okClear = {
+  dryRun: true,
+  examined: 2,
+  cleared: 0,
+  bytesCleared: 0,
+  wouldClear: 2,
+  bytesWouldClear: 9,
+  skipped: 0,
+  missingFiles: 0,
+  wrongFiles: 0,
+  notExported: 0,
+  examples: { missingFiles: [] as string[], wrongFiles: [] as string[] },
   ok: true,
 }
 
@@ -70,6 +89,7 @@ const setup = () => {
     })),
     copyImages: vi.fn(async () => okCopy),
     resanitizeImages: vi.fn(async () => okResanitize),
+    clearDatabaseCopies: vi.fn(async () => okClear),
   }
   const output = { print: (text: string) => printed.push(text), printError: (text: string) => errors.push(text) }
   return { operations, output, printed, errors }
@@ -303,11 +323,54 @@ describe('runImagesCommand', () => {
     expect(await runImagesCommand(['import'])).toBe(0)
     expect(await runImagesCommand(['gc'])).toBe(0)
     expect(await runImagesCommand(['resanitize'])).toBe(0)
+    expect(await runImagesCommand(['clear-database-copies'])).toBe(0)
     expect(await runImagesCommand(['nonsense'])).toBe(1)
 
-    expect(log).toHaveBeenCalledTimes(5)
+    expect(log).toHaveBeenCalledTimes(6)
     expect(error).toHaveBeenCalled()
     log.mockRestore()
     error.mockRestore()
+  })
+})
+
+describe('runImagesCommand clear-database-copies', () => {
+  it('is a dry run by default, and prints the summary', async () => {
+    const { operations, output, printed } = setup()
+
+    expect(await runImagesCommand(['clear-database-copies'], { operations, output })).toBe(0)
+
+    expect(operations.clearDatabaseCopies).toHaveBeenCalledWith({ dryRun: true, batchSize: 50, sleepMs: 0 })
+    expect(JSON.parse(printed[0])).toMatchObject({ dryRun: true, wouldClear: 2 })
+  })
+
+  it('clears only with --no-dry-run, and passes the batch size and pause through', async () => {
+    const { operations, output } = setup()
+
+    expect(
+      await runImagesCommand(['clear-database-copies', '--no-dry-run', '--batch-size', '5', '--sleep-ms', '40'], {
+        operations,
+        output,
+      }),
+    ).toBe(0)
+
+    expect(operations.clearDatabaseCopies).toHaveBeenCalledWith({ dryRun: false, batchSize: 5, sleepMs: 40 })
+  })
+
+  it('exits 1 when a file is missing or wrong, printing the summary', async () => {
+    const { operations, output, printed } = setup()
+    operations.clearDatabaseCopies = vi.fn(async () => ({ ...okClear, missingFiles: 1, ok: false }))
+
+    expect(await runImagesCommand(['clear-database-copies'], { operations, output })).toBe(1)
+    expect(JSON.parse(printed[0])).toMatchObject({ ok: false, missingFiles: 1 })
+  })
+
+  it('prints the refusal and exits 1 when the operation throws', async () => {
+    const { operations, output, errors } = setup()
+    operations.clearDatabaseCopies = vi.fn(async () => {
+      throw new Error('Refusing to clear database copies')
+    })
+
+    expect(await runImagesCommand(['clear-database-copies', '--no-dry-run'], { operations, output })).toBe(1)
+    expect(errors).toEqual(['Refusing to clear database copies'])
   })
 })

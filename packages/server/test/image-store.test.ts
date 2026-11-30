@@ -13,6 +13,7 @@ import { getDrizzle } from '../src/db/drizzle'
 import * as s from '../src/db/schema'
 import { getImageStore, hashBytes } from '../src/image-store'
 import { exportImages, importImages, verifyImages } from '../src/image-store/backfill'
+import { clearDatabaseCopies } from '../src/image-store/clear-database-copies'
 import { collectGarbage } from '../src/image-store/garbage-collection'
 import { isDbAvailable } from './db-available'
 
@@ -316,5 +317,40 @@ test(
       const rolledBack = await readRow(row.imageHash)
       assert.deepStrictEqual(rolledBack.content, row.content)
     }
+  },
+)
+
+test(
+  'clear-database-copies empties a verified copy, and the row keeps its digest and length against the real trigger',
+  { skip },
+  async (t) => {
+    const drizzle = getDrizzle()
+    const bytes = Buffer.from('clear-database-copies test bytes')
+    const imageHash = hashBytes(Buffer.from('clear-database-copies-test-row'))
+    t.after(async () => {
+      await drizzle.delete(s.image).where(eq(s.image.imageHash, imageHash))
+    })
+    const stored = await getImageStore().put(bytes)
+    await drizzle
+      .insert(s.image)
+      .values({
+        imageHash,
+        content: bytes,
+        contentSha256: stored.sha256,
+        byteSize: stored.byteSize,
+        uri: `${SOURCE}/clear-database-copies.png`,
+        ext: '.png',
+        mode: 'save',
+      })
+      .onConflictDoNothing()
+
+    await clearDatabaseCopies({ dryRun: false, readImageBytesInDatabase: () => false })
+
+    assert.deepStrictEqual(await readRow(imageHash), {
+      content: null,
+      contentSha256: stored.sha256,
+      byteSize: stored.byteSize,
+    })
+    assert.ok(storeFileExists(stored.sha256))
   },
 )
