@@ -96,8 +96,8 @@ export const folderContents = async <T = string>(folder: string, fn?: (i: string
 
 export const toKeccakBytes = (s: string) => viem.keccak256(viem.toBytes(s)).slice(2)
 
-export const directUri = ({ imageHash, ext, mode, uri }: Image) =>
-  mode === imageMode.LINK ? uri : imageHash && ext ? `${config.rootURI}/image/direct/${imageHash}${ext}` : undefined
+export const directUri = ({ imageHash, ext, mode, uri }: Image, baseUrl: string = config.rootURI) =>
+  mode === imageMode.LINK ? uri : imageHash && ext ? `${baseUrl}/image/direct/${imageHash}${ext}` : undefined
 
 import { createChainClient } from '@gibs/utils/viem'
 

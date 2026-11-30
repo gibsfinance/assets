@@ -82,6 +82,7 @@ export const normalizeTokens = (
   tokens: TokenInfo[],
   filters: Filter<Network & Token>[] = [],
   extensions: Set<string> = new Set(),
+  options: { logoBaseUrl?: string } = {},
 ): ServedTokenEntry[] => {
   const over = _.overEvery(filters)
   const bridgeInfoExtension = extensions.has('bridgeInfo')
@@ -102,7 +103,7 @@ export const normalizeTokens = (
         // usableImageSql): rows arrive in each path's ranking order, so "first usable
         // image" here and "image-first, then ranking" there pick the same winner. If
         // the SQL preference changes, revisit this pick.
-        const tkn = tkns.find((t) => utils.directUri(t)) ?? tkns[0]
+        const tkn = tkns.find((t) => utils.directUri(t, options.logoBaseUrl)) ?? tkns[0]
         const baseline: ServedTokenEntry = {
           chainId: +fromCAIP2(tkn.chainId),
           // The stored identifier, kept alongside the number. chainId alone cannot
@@ -111,7 +112,7 @@ export const normalizeTokens = (
           // gone by the time a response leaves the server.
           chainIdentifier: toCAIP2(tkn.chainId),
           address: db.normalizeProvidedId(tkn.providedId) as viem.Hex,
-          logoURI: utils.directUri(tkn),
+          logoURI: utils.directUri(tkn, options.logoBaseUrl),
         }
         if (!extensions.has('sansMetadata')) {
           const b = baseline as TokenEntry & { chainIdentifier: string }
