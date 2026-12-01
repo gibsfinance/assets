@@ -3,7 +3,7 @@
     {
       "description": "content",
       "enabled": true,
-      "expression": "(http.request.uri.path wildcard r\"/image/*\") or (http.request.uri.path wildcard r\"/list/*\") or (http.request.uri.path wildcard r\"/token/*\") or (http.request.uri.path wildcard r\"/sprite/*\") or (http.request.uri.path wildcard r\"/stats\") or (http.request.uri.path wildcard r\"/networks\")",
+      "expression": "(http.request.uri.path wildcard r\"/image/*\") or (http.request.uri.path wildcard r\"/list/*\") or (http.request.uri.path wildcard r\"/token/*\") or (http.request.uri.path wildcard r\"/sprite/*\") or (http.request.uri.path wildcard r\"/ipfs/*\") or (http.request.uri.path wildcard r\"/stats\") or (http.request.uri.path wildcard r\"/networks\")",
       "cacheEnabled": true,
       "edge": {
         "mode": "respect_origin",
