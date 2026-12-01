@@ -786,6 +786,8 @@ export const ipfsPublished = pgTable(
     publishedAt: timestamp('published_at', { precision: 3, withTimezone: true, mode: 'date' })
       .default(sql`CURRENT_TIMESTAMP`)
       .notNull(),
+    /** The media type `/ipfs/:cid` sends the bytes as. Null for list snapshots, which use the kind's type. */
+    contentType: text('content_type'),
   },
   (table) => [index('ipfs_published_sha256_index').on(table.sha256)],
 )

@@ -183,6 +183,13 @@
       "when": 1796083200000,
       "tag": "0025_ipfs_publish",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796095246661,
+      "tag": "0026_ipfs_content_type",
+      "breakpoints": true
     }
   ]
 }
