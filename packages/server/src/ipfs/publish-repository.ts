@@ -19,6 +19,8 @@ export type PublishedObject = {
   sha256: string
   /** What the bytes are. `list-snapshot` for a token list. */
   kind: string
+  /** The media type recorded at publish time, or null when the kind decides it. */
+  contentType: string | null
 }
 
 /** The repository the publisher uses, and the lookup the object route uses. */
@@ -169,7 +171,11 @@ export function createPublishRepository(options: PublishRepositoryOptions = {}):
   const findPublishedObject = async (cid: string): Promise<PublishedObject | null> => {
     const database = await handle()
     const [row] = await database
-      .select({ sha256: s.ipfsPublished.sha256, kind: s.ipfsPublished.kind })
+      .select({
+        sha256: s.ipfsPublished.sha256,
+        kind: s.ipfsPublished.kind,
+        contentType: s.ipfsPublished.contentType,
+      })
       .from(s.ipfsPublished)
       .where(eq(s.ipfsPublished.cid, cid))
       .limit(1)
