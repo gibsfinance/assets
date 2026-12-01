@@ -100,6 +100,10 @@ Each `publish-images` run also publishes a NOTICE file. It lists each source of 
 
 When `IPFS_PUBLISH_PINATA_TOKEN` is set, the collector publishes at the end of every collection pass: the served token lists first, then the stored images and the notice. Without the token, the pass logs one line and publishes nothing. A publishing failure is logged and never stops the collector. Production collects every 6 hours, so publishing follows at the same rate.
 
+## One publishing run at a time
+
+Every run that pins or unpins takes one Postgres advisory lock for its whole length. That covers `ipfs publish-lists`, `ipfs publish-images` and `ipfs unpin-orphans` without `--no-dry-run`, and the pass after each collection. The lock is a session lock on a connection of its own, so Postgres frees it when the run ends or its process dies. A manual command that finds the lock taken exits with code 3, prints `another IPFS publishing run is in progress` to the error output, and prints `{"skipped": "locked"}`. A collection pass logs one line and skips publishing. Nothing waits for the lock, and a dry run takes none, because it changes nothing.
+
 ## Pin names and the file check
 
 Pinata treats a `/` in a pin name as a folder path and wraps the file in a directory. So every pin name is sent with each `/` changed to `:`. After each add, the publisher checks the answer. A file of at most 262,144 bytes is one block, so its content identifier must equal the raw identifier of its sha256. If it does not, the add fails with a message that names both identifiers, and nothing is recorded. Larger files are chunked, so their answer is accepted as it is.
