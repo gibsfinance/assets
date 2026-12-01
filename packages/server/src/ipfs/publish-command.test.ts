@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { IpfsSettingError } from './settings'
 import {
   EXIT_FAILED,
+  EXIT_LOCKED,
   EXIT_OK,
+  LOCKED_MESSAGE,
   EXIT_USAGE,
   parsePublishArguments,
   runIpfsCommand,
@@ -10,6 +12,7 @@ import {
   type PublishRun,
 } from './publish-command'
 import type { PublishListsSummary } from './publish-lists'
+import { freePublishingLock, heldPublishingLock } from './__testing__/publishing-lock-fakes'
 
 /** Dependencies the publish-lists tests do not use. A call to either fails the test. */
 const notCalled = () => Promise.reject(new Error('this command was not expected to run'))
@@ -18,7 +21,13 @@ const notCalled = () => Promise.reject(new Error('this command was not expected 
 const runCommand = (
   argv: readonly string[],
   dependencies: Pick<IpfsCommandDependencies, 'environment' | 'output' | 'publish'>,
-) => runIpfsCommand(argv, { publishImages: notCalled as never, unpinOrphans: notCalled as never, ...dependencies })
+) =>
+  runIpfsCommand(argv, {
+    publishImages: notCalled as never,
+    unpinOrphans: notCalled as never,
+    publishingLock: freePublishingLock,
+    ...dependencies,
+  })
 
 const emptySummary = (overrides: Partial<PublishListsSummary> = {}): PublishListsSummary => ({
   dryRun: true,
@@ -159,6 +168,7 @@ describe('publish-images and unpin-orphans commands', () => {
       publish: notCalled as never,
       publishImages,
       unpinOrphans: notCalled as never,
+      publishingLock: freePublishingLock,
     })
     expect(code).toBe(EXIT_OK)
     expect(publishImages).toHaveBeenCalledWith(expect.objectContaining({ dryRun: false, limit: 3 }))
@@ -172,6 +182,7 @@ describe('publish-images and unpin-orphans commands', () => {
       publish: notCalled as never,
       publishImages,
       unpinOrphans: notCalled as never,
+      publishingLock: freePublishingLock,
     })
     expect(publishImages).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true }))
   })
@@ -185,6 +196,7 @@ describe('publish-images and unpin-orphans commands', () => {
         publish: notCalled as never,
         publishImages: notCalled as never,
         unpinOrphans: notCalled as never,
+        publishingLock: freePublishingLock,
       }),
     ).toBe(EXIT_USAGE)
     expect(errors[0]).toContain('--limit needs a whole number')
@@ -199,6 +211,7 @@ describe('publish-images and unpin-orphans commands', () => {
         publish: notCalled as never,
         publishImages: notCalled as never,
         unpinOrphans: notCalled as never,
+        publishingLock: freePublishingLock,
       }),
     ).toBe(EXIT_USAGE)
     expect(errors[0]).toContain('usage: ipfs publish-lists')
@@ -218,6 +231,7 @@ describe('publish-images and unpin-orphans commands', () => {
       publish: notCalled as never,
       publishImages: notCalled as never,
       unpinOrphans,
+      publishingLock: freePublishingLock,
     })
     expect(code).toBe(EXIT_FAILED)
     expect(unpinOrphans).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true }))
@@ -232,6 +246,7 @@ describe('publish-images and unpin-orphans commands', () => {
         publish: notCalled as never,
         publishImages: notCalled as never,
         unpinOrphans: notCalled as never,
+        publishingLock: freePublishingLock,
       }),
     ).toBe(EXIT_USAGE)
     expect(errors).toHaveLength(1)
@@ -243,8 +258,70 @@ describe('publish-images and unpin-orphans commands', () => {
         publish: notCalled as never,
         publishImages: notCalled as never,
         unpinOrphans,
+        publishingLock: freePublishingLock,
       }),
     ).toBe(EXIT_OK)
     expect(unpinOrphans).toHaveBeenCalledWith(expect.objectContaining({ dryRun: false }))
+  })
+})
+
+describe('runIpfsCommand publishing lock', () => {
+  const summary = {
+    dryRun: false,
+    listsConsidered: 0,
+    alreadyPublished: 0,
+    newSnapshots: 0,
+    unpinnedSnapshots: 0,
+    failures: [],
+  }
+
+  it('refuses a real run while another run holds the lock, and never runs the publish', async () => {
+    const { output, printed, errors } = collectingOutput()
+    const publish = vi.fn(async () => summary as never)
+    const code = await runIpfsCommand(['publish-lists', '--no-dry-run'], {
+      environment: {},
+      output,
+      publish,
+      publishImages: notCalled as never,
+      unpinOrphans: notCalled as never,
+      publishingLock: heldPublishingLock,
+    })
+    expect(code).toBe(EXIT_LOCKED)
+    expect(EXIT_LOCKED).toBe(3)
+    expect(errors).toEqual([LOCKED_MESSAGE])
+    expect(printed).toEqual([JSON.stringify({ skipped: 'locked' })])
+    expect(publish).not.toHaveBeenCalled()
+  })
+
+  it('does not take the lock for a dry run', async () => {
+    const { output } = collectingOutput()
+    const open = vi.fn(async () => ({ tryAcquire: async () => false, end: async () => undefined }))
+    const publish = vi.fn(async () => summary as never)
+    const code = await runIpfsCommand(['publish-lists'], {
+      environment: {},
+      output,
+      publish,
+      publishImages: notCalled as never,
+      unpinOrphans: notCalled as never,
+      publishingLock: { open },
+    })
+    expect(code).toBe(EXIT_OK)
+    expect(open).not.toHaveBeenCalled()
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true }))
+  })
+
+  it('ends the lock session after a real run that succeeds', async () => {
+    const { output } = collectingOutput()
+    const end = vi.fn(async () => undefined)
+    const code = await runIpfsCommand(['unpin-orphans', '--no-dry-run'], {
+      environment: {},
+      output,
+      publish: notCalled as never,
+      publishImages: notCalled as never,
+      unpinOrphans: vi.fn(async () => ({ dryRun: false, candidates: 0, unpinned: 0, failures: [] }) as never),
+      publishingLock: { open: async () => ({ tryAcquire: async () => true, end }) },
+    })
+    expect(code).toBe(EXIT_OK)
+    expect(end).toHaveBeenCalledTimes(1)
   })
 })

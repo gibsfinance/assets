@@ -7,7 +7,12 @@
  */
 import { closeDb } from '../db/drizzle'
 import { runIpfsCommand } from '../ipfs/publish-command'
-import { publishImagesWithSettings, publishListsWithSettings, unpinOrphansWithSettings } from './ipfs-publishers'
+import {
+  publishImagesWithSettings,
+  publishListsWithSettings,
+  publishingLock,
+  unpinOrphansWithSettings,
+} from './ipfs-publishers'
 
 runIpfsCommand(process.argv.slice(2), {
   environment: process.env,
@@ -15,6 +20,7 @@ runIpfsCommand(process.argv.slice(2), {
   publish: publishListsWithSettings,
   publishImages: publishImagesWithSettings,
   unpinOrphans: unpinOrphansWithSettings,
+  publishingLock,
 })
   .then(async (exitCode) => {
     await closeDb()

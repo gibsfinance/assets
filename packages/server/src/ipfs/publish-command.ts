@@ -8,7 +8,9 @@
  *
  * A run is a dry run unless `--no-dry-run` is given. A dry run changes nothing and reports what a real
  * run would do. The summary prints as JSON. The exit code is 0 when every step worked, 1 when a pin,
- * an unpin or a setting failed (the rest of the run still finishes), and 2 for a bad command line.
+ * an unpin or a setting failed (the rest of the run still finishes), 2 for a bad command line, and 3
+ * when another publishing run holds the lock (see `ipfs/publish-lock.ts`). A run that is not a dry run
+ * takes the lock and never waits for it.
  *
  * `bin/ipfs.ts` hands `process.argv` here and supplies the real dependencies. Tests pass fakes.
  */
@@ -17,6 +19,7 @@ import type { ImagePublishSummary } from './publish-images'
 import type { PublishListsSummary } from './publish-lists'
 import type { UnpinOrphansSummary } from './unpin-orphans'
 import { IpfsSettingError, readIpfsSettings, type IpfsSettings, type IpfsSettingsEnvironment } from './settings'
+import { withPublishingLock, type PublishingLockProvider } from './publish-lock'
 
 /** The options one publish-lists run takes from the command line. */
 export type PublishArguments = {
@@ -50,6 +53,8 @@ export type IpfsCommandDependencies = {
   publish: (run: PublishRun) => Promise<PublishListsSummary>
   publishImages: (run: PublishImagesRun) => Promise<ImagePublishSummary>
   unpinOrphans: (run: UnpinOrphansRun) => Promise<UnpinOrphansSummary>
+  /** Opens the session that holds the publishing lock. Only runs that are not dry runs take it. */
+  publishingLock: PublishingLockProvider
 }
 
 /** The result of reading a command's arguments. */
@@ -62,6 +67,11 @@ export type ParsedPublishArguments = ParsedArguments<PublishArguments>
 export const EXIT_OK = 0
 export const EXIT_FAILED = 1
 export const EXIT_USAGE = 2
+/** Another IPFS publishing run holds the lock. Nothing was published by this run. */
+export const EXIT_LOCKED = 3
+
+/** The line printed to the error output when the lock is held. */
+export const LOCKED_MESSAGE = 'another IPFS publishing run is in progress'
 
 const USAGE =
   'usage: ipfs publish-lists [--no-dry-run] [--concurrency <n>] [--provider <key>] [--list <key>]\n' +
@@ -152,26 +162,44 @@ export function parseUnpinOrphansArguments(args: readonly string[]): ParsedArgum
 }
 
 /**
- * Parses the arguments, reads the settings, runs the command, and prints the summary.
+ * Prints a run's summary and returns the exit code it earns.
+ *
+ * @returns 0 when the summary has no failures, otherwise 1.
+ */
+const reportSummary = (summary: { failures: readonly unknown[] }, output: IpfsCommandOutput): number => {
+  output.print(JSON.stringify(summary, null, 2))
+  return summary.failures.length === 0 ? EXIT_OK : EXIT_FAILED
+}
+
+/**
+ * Parses the arguments, reads the settings, runs the command under the publishing lock, and prints
+ * the summary. A dry run changes nothing, so it runs without the lock.
  *
  * @returns The exit code.
  */
-const runParsed = async <Options, Summary extends { failures: readonly unknown[] }>(
+const runParsed = async <Options extends { dryRun: boolean }, Summary extends { failures: readonly unknown[] }>(
   args: readonly string[],
   parse: (args: readonly string[]) => ParsedArguments<Options>,
-  dependencies: Pick<IpfsCommandDependencies, 'environment' | 'output'>,
+  dependencies: Pick<IpfsCommandDependencies, 'environment' | 'output' | 'publishingLock'>,
   run: (run: Options & { settings: IpfsSettings }) => Promise<Summary>,
 ): Promise<number> => {
-  const { output, environment } = dependencies
+  const { output, environment, publishingLock } = dependencies
   const parsed = parse(args)
   if (!parsed.ok) {
     output.printError(parsed.message)
     return EXIT_USAGE
   }
+  const options = parsed.options
+  const runWithSettings = (): Promise<Summary> => run({ ...options, settings: readIpfsSettings(environment) })
   try {
-    const summary = await run({ ...parsed.options, settings: readIpfsSettings(environment) })
-    output.print(JSON.stringify(summary, null, 2))
-    return summary.failures.length === 0 ? EXIT_OK : EXIT_FAILED
+    if (options.dryRun) return reportSummary(await runWithSettings(), output)
+    const outcome = await withPublishingLock(publishingLock, runWithSettings)
+    if (!outcome.acquired) {
+      output.printError(LOCKED_MESSAGE)
+      output.print(JSON.stringify({ skipped: 'locked' }))
+      return EXIT_LOCKED
+    }
+    return reportSummary(outcome.result, output)
   } catch (error) {
     if (error instanceof IpfsSettingError) {
       output.printError(error.message)

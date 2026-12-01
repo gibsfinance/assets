@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { publishAfterCollection, type AfterCollectionOptions } from './after-collection'
+import { freePublishingLock, heldPublishingLock } from './__testing__/publishing-lock-fakes'
 
 const listSummary = {
   dryRun: false,
@@ -25,6 +26,7 @@ const build = (environment: Record<string, string | undefined>, overrides: Parti
     log: (text) => logged.push(text),
     publishLists: vi.fn(async () => listSummary as never),
     publishImages: vi.fn(async () => imageSummary as never),
+    publishingLock: freePublishingLock,
     ...overrides,
   }
   return { options, logged }
@@ -96,5 +98,36 @@ describe('publishAfterCollection', () => {
     })
     await publishAfterCollection(options)
     expect(logged[0]).toMatch(/plain$/)
+  })
+
+  it('skips publishing with one line when another run holds the lock', async () => {
+    const { options, logged } = build(WITH_TOKEN, { publishingLock: heldPublishingLock })
+    await publishAfterCollection(options)
+    expect(options.publishLists).not.toHaveBeenCalled()
+    expect(options.publishImages).not.toHaveBeenCalled()
+    expect(logged).toEqual(['ipfs publishing skipped: another IPFS publishing run is in progress'])
+  })
+
+  it('ends the lock session after the steps, even when they run', async () => {
+    const end = vi.fn(async () => undefined)
+    const { options } = build(WITH_TOKEN, {
+      publishingLock: { open: async () => ({ tryAcquire: async () => true, end }) },
+    })
+    await publishAfterCollection(options)
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(options.publishLists).toHaveBeenCalledTimes(1)
+  })
+
+  it('logs and returns when the lock cannot be taken, and never throws', async () => {
+    const { options, logged } = build(WITH_TOKEN, {
+      publishingLock: {
+        open: async () => {
+          throw new Error('database is down')
+        },
+      },
+    })
+    await expect(publishAfterCollection(options)).resolves.toBeUndefined()
+    expect(options.publishLists).not.toHaveBeenCalled()
+    expect(logged).toEqual(['ipfs publishing skipped, the collection pass is unaffected: database is down'])
   })
 })

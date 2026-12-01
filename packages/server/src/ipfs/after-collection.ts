@@ -7,10 +7,15 @@
  * on. A publishing failure is logged and never thrown, so it can neither fail the pass nor stop the
  * collector. Each step runs even when the step before it failed.
  *
- * The publishers come in as options, so the pass can be tested without a network or a database.
+ * A pass that finds another publishing run holding the lock (see `ipfs/publish-lock.ts`) logs one line
+ * and skips publishing. It never waits for the lock.
+ *
+ * The publishers and the lock come in as options, so the pass can be tested without a network or a
+ * database.
  */
 import type { ImagePublishSummary } from './publish-images'
 import type { PublishListsSummary } from './publish-lists'
+import { withPublishingLock, type PublishingLockProvider } from './publish-lock'
 import { readIpfsSettings, type IpfsSettings, type IpfsSettingsEnvironment } from './settings'
 
 /** What one post-collection publish needs. */
@@ -20,6 +25,8 @@ export type AfterCollectionOptions = {
   log: (text: string) => void
   publishLists: (settings: IpfsSettings) => Promise<PublishListsSummary>
   publishImages: (settings: IpfsSettings) => Promise<ImagePublishSummary>
+  /** Opens the session that holds the publishing lock while the steps run. */
+  publishingLock: PublishingLockProvider
 }
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error))
@@ -39,7 +46,7 @@ const runStep = async (label: string, step: () => Promise<unknown>, log: (text: 
  * @param options See {@link AfterCollectionOptions}.
  */
 export async function publishAfterCollection(options: AfterCollectionOptions): Promise<void> {
-  const { environment, log, publishLists, publishImages } = options
+  const { environment, log, publishLists, publishImages, publishingLock } = options
   let settings: IpfsSettings
   try {
     settings = readIpfsSettings(environment)
@@ -51,6 +58,14 @@ export async function publishAfterCollection(options: AfterCollectionOptions): P
     log('ipfs publishing skipped: IPFS_PUBLISH_PINATA_TOKEN is not set')
     return
   }
-  await runStep('publish-lists', () => publishLists(settings), log)
-  await runStep('publish-images', () => publishImages(settings), log)
+  const runSteps = async (): Promise<void> => {
+    await runStep('publish-lists', () => publishLists(settings), log)
+    await runStep('publish-images', () => publishImages(settings), log)
+  }
+  try {
+    const outcome = await withPublishingLock(publishingLock, runSteps)
+    if (!outcome.acquired) log('ipfs publishing skipped: another IPFS publishing run is in progress')
+  } catch (error) {
+    log(`ipfs publishing skipped, the collection pass is unaffected: ${errorMessage(error)}`)
+  }
 }

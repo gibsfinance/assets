@@ -9,7 +9,7 @@ import { applySharpLimits } from '../sharp-limits'
 import { initializeImageStore } from '../image-store'
 import { isRefreshEnabled, refreshSubmodulesForProviders } from '../submodule-refresh'
 import { publishAfterCollection } from '../ipfs/after-collection'
-import { publishImagesWithSettings, publishListsWithSettings } from './ipfs-publishers'
+import { publishImagesWithSettings, publishListsWithSettings, publishingLock } from './ipfs-publishers'
 import _ from 'lodash'
 const { providers, logger, concurrency } = args.collect()
 
@@ -45,6 +45,7 @@ async function runCollect() {
       log: console.log,
       publishLists: (settings) => publishListsWithSettings({ settings, dryRun: false, concurrency: 1 }),
       publishImages: (settings) => publishImagesWithSettings({ settings, dryRun: false }),
+      publishingLock,
     })
   } catch (err) {
     console.error('Collection failed:', err)

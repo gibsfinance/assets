@@ -15,6 +15,7 @@ import './keccak256.test'
 import './image-store.test'
 import './ipfs-eligible-images.test'
 import './source-tokens.test'
+import './ipfs-publish-lock.test'
 
 import { cleanup } from '../src/cleanup'
 import { removeImageStoreRoot } from './image-store-directory'

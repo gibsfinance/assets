@@ -13,6 +13,17 @@ import { unpinOrphanedImages } from '../ipfs/unpin-orphans'
 import { createPublishRepository } from '../ipfs/publish-repository'
 import type { PublishRun, PublishImagesRun, UnpinOrphansRun } from '../ipfs/publish-command'
 import { requirePinataToken, type IpfsSettings } from '../ipfs/settings'
+import { getDrizzle } from '../db/drizzle'
+import { createPostgresPublishingLockProvider, type PublishingLockClient } from '../ipfs/publish-lock-postgres'
+
+/**
+ * The publishing lock. Every run that is not a dry run takes it on a connection of its own from the
+ * database pool, so two runs against one database never publish at once. See `ipfs/publish-lock.ts`.
+ */
+export const publishingLock = createPostgresPublishingLockProvider({
+  connect: () =>
+    (getDrizzle() as unknown as { $client: { connect(): Promise<PublishingLockClient> } }).$client.connect(),
+})
 
 /** The Pinata client for one run. A dry run carries no token, because it sends nothing. */
 const pinningFor = (settings: IpfsSettings, dryRun: boolean): PinningClient =>
