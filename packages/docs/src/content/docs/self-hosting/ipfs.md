@@ -96,6 +96,14 @@ Each `publish-images` run also publishes a NOTICE file. It lists each source of 
 - `gib` (default) gives every logo its gib.show address.
 - `ipfs` gives `ipfs://<cid>` for a token whose winning image has a published copy. Any other token keeps its gib.show address, so the option never removes a logo.
 
+## Publishing after each collection pass
+
+When `IPFS_PUBLISH_PINATA_TOKEN` is set, the collector publishes at the end of every collection pass: the served token lists first, then the stored images and the notice. Without the token, the pass logs one line and publishes nothing. A publishing failure is logged and never stops the collector. Production collects every 6 hours, so publishing follows at the same rate.
+
+## Pin names and the file check
+
+Pinata treats a `/` in a pin name as a folder path and wraps the file in a directory. So every pin name is sent with each `/` changed to `:`. After each add, the publisher checks the answer. A file of at most 262,144 bytes is one block, so its content identifier must equal the raw identifier of its sha256. If it does not, the add fails with a message that names both identifiers, and nothing is recorded. Larger files are chunked, so their answer is accepted as it is.
+
 ## Environments that share one Pinata account
 
 Pinata stores one copy of a file, and identical files share one pin. If two environments, such as staging and production, use one Pinata account, an unpin from one of them can remove content the other still serves.

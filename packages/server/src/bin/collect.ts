@@ -8,6 +8,8 @@ import * as paths from '../paths'
 import { applySharpLimits } from '../sharp-limits'
 import { initializeImageStore } from '../image-store'
 import { isRefreshEnabled, refreshSubmodulesForProviders } from '../submodule-refresh'
+import { publishAfterCollection } from '../ipfs/after-collection'
+import { publishImagesWithSettings, publishListsWithSettings } from './ipfs-publishers'
 import _ from 'lodash'
 const { providers, logger, concurrency } = args.collect()
 
@@ -37,6 +39,13 @@ async function runCollect() {
     await db.migrate()
     await db.purgeExpiredCache().catch(_.noop)
     await collect.main(providerList, logger, concurrency)
+    // Publishing never throws; a failure is logged and the next pass runs as usual.
+    await publishAfterCollection({
+      environment: process.env,
+      log: console.log,
+      publishLists: (settings) => publishListsWithSettings({ settings, dryRun: false, concurrency: 1 }),
+      publishImages: (settings) => publishImagesWithSettings({ settings, dryRun: false }),
+    })
   } catch (err) {
     console.error('Collection failed:', err)
   } finally {
