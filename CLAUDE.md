@@ -698,3 +698,16 @@ that package's different file layout. When typescript-eslint supports TypeScript
 | `packages/server/src/collect/collectables.ts` | Provider registry, order = priority |
 | `packages/ui/src/lib/components/StudioBrowser.tsx` | Token browser with virtualizer |
 | `packages/ui/src/lib/contexts/StudioContext.tsx` | Studio state (appearance, badge, code) |
+
+## IPFS publishing
+
+Each served token list can be published to IPFS as a canonical copy, pinned through Pinata, and served back from this server. Vector images, raster images and the notice file are phase 2 and are not published yet.
+
+- **Deterministic copy.** `server/list/ipfs-snapshot.ts` builds the bytes. Rows and entries are sorted, keys are sorted at every depth (`canonicalJson`), the `timestamp` is `list.createdAt` (fixed for a version), and logos use `IPFS_PUBLIC_BASE_URL`, never the request host. The same rows give the same bytes, so the same sha256 and no new upload. `/list/:p/:l` output is unchanged; the base address defaults to `config.rootURI`.
+- **Pinning.** `pinFileToIPFS` with `cidVersion: 1` and `pinataMetadata.name` (`gib list <provider>/<list> <sha256 prefix>`) sends the exact bytes. Pinata groups are not used. The publisher paces requests with `ipfs/pacer.ts` (`IPFS_PUBLISH_REQUESTS_PER_MINUTE`, default 120), and `sendWithRetry` honours `Retry-After` on a 429.
+- **Tables.** `ipfs_published (cid pk, sha256, kind, byte_size, published_at)` maps a CID to the bytes it names. `list_ipfs_snapshot (list_id, sha256, cid, published_at, unpinned_at)` records which snapshot of which list is pinned; unique on `(list_id, sha256)`. Migration `0025_ipfs_publish`. `image_store_cid` is unchanged and belongs to the image-store adapter.
+- **Bytes in the image store.** A snapshot's bytes go into the image store under their sha256, so `/ipfs/:cid` serves them from our own store and re-hashes them. The `images gc` keep-set reads `ipfs_published.sha256` as well as `image.content_sha256`, in both the scan and the check before a delete. Removing that second read would let gc delete a served copy.
+- **Retention.** Each list keeps its newest three pinned snapshots (`RETAINED_LIST_SNAPSHOTS`). An older row is unpinned and gets `unpinned_at`; its row stays. A CID that a kept snapshot of any list names is never unpinned.
+- **Command.** `yarn workspace server run start:ipfs publish-lists [--no-dry-run] [--concurrency n] [--provider k] [--list k]`. Dry run is the default. The token is `IPFS_PUBLISH_PINATA_TOKEN`, from the environment only. Exit 1 on any failed step, after the run finishes. `bin/ipfs.ts` is only wiring; the logic is `ipfs/publish-command.ts` and `ipfs/publish-lists.ts`.
+- **Routes.** `GET /ipfs/:cid` (in `routes.ts`) serves only published CIDs; the CID shape is checked before any lookup, and the image security headers go on every answer. `GET /list/:p/:l/ipfs` (in `list/index.ts`, ahead of the versioned route) returns the index. Both are in `openapi.ts`, and `openapi-coverage.test.ts` counts them.
+- **Caching.** The Cloudflare content cache rule must include `/ipfs/*` (done on the live zone; keep `packages/docs/src/data/edge-cache-rules.json` in step).
