@@ -21,7 +21,7 @@ import type { BlobStore } from '../image-store/types'
 import { log } from '../logger'
 import { setImageSecurityHeaders } from '../server/image/headers'
 import type { PublishedObject } from './publish-repository'
-import { LIST_SNAPSHOT_KIND, NOTICE_KIND } from './published-kinds'
+import { LIST_SNAPSHOT_KIND, NOTICE_CONTENT_TYPE, NOTICE_KIND } from './published-kinds'
 
 /** A published CID never changes what it names, so browsers and edge caches may keep it for a year. */
 export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable'
@@ -30,7 +30,7 @@ const FALLBACK_CONTENT_TYPE = 'application/octet-stream'
 
 const CONTENT_TYPE_BY_KIND: Readonly<Record<string, string>> = {
   [LIST_SNAPSHOT_KIND]: 'application/json; charset=utf-8',
-  [NOTICE_KIND]: 'text/plain; charset=utf-8',
+  [NOTICE_KIND]: NOTICE_CONTENT_TYPE,
 }
 
 /** Media types that are vector images, which this route never sends. */

@@ -7,12 +7,13 @@
  * pool and the terminal renderer, which a module that only serves a request must not do before it
  * is asked.
  */
-import { and, asc, eq, isNotNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, notExists, sql } from 'drizzle-orm'
 import type { DrizzleDB } from '../db/drizzle'
 import * as s from '../db/schema'
 import type { SnapshotList, SnapshotTokenRow } from '../server/list/ipfs-snapshot'
 import type { PublishableList, PublishRepository, StoredSnapshot } from './publish-lists'
-import { LIST_SNAPSHOT_KIND } from './published-kinds'
+import type { NoticeImage } from '../server/image/ipfs-notice'
+import { IMAGE_KIND, LIST_SNAPSHOT_KIND, NOTICE_KIND } from './published-kinds'
 
 /** What `/ipfs/:cid` needs to find the bytes behind a CID. */
 export type PublishedObject = {
@@ -23,19 +24,52 @@ export type PublishedObject = {
   contentType: string | null
 }
 
+/** One row of `ipfs_published`, as the image and notice publishers read it. */
+export type PublishedObjectRow = {
+  cid: string
+  sha256: string
+  kind: string
+  contentType: string | null
+}
+
+/** What the publishers record for a pinned object. Times are milliseconds since the epoch. */
+export type RecordedObject = {
+  cid: string
+  sha256: string
+  kind: string
+  byteSize: number
+  contentType: string | null
+  publishedAtMs: number
+}
+
+/** A stored file that a published image or notice names, for the orphan check. */
+export type OrphanCandidate = { cid: string; sha256: string }
+
 /** The repository the publisher uses, and the lookup the object route uses. */
 export type PublishDatabase = PublishRepository & {
   findPublishedObject: (cid: string) => Promise<PublishedObject | null>
+  /** Every row of one kind, in no particular order. */
+  listPublishedObjects: (kind: string) => Promise<PublishedObjectRow[]>
+  /** The pinned notice, or null when none is pinned. */
+  currentNotice: () => Promise<PublishedObjectRow | null>
+  /** Records a pinned object. A row with the same CID is left as it is. */
+  recordPublishedObject: (row: RecordedObject) => Promise<void>
+  /** Forgets a CID. Called only after the CID was unpinned. */
+  deletePublishedObject: (cid: string) => Promise<void>
+  /** One attribution input per digest, from the first list row that holds the image. */
+  listImageAttribution: (sha256s: readonly string[]) => Promise<NoticeImage[]>
+  /** Published images whose digest no stored image row names any more. */
+  orphanedImageObjects: () => Promise<OrphanCandidate[]>
 }
 
 /** Options for {@link createPublishRepository}. */
 export type PublishRepositoryOptions = {
   /** Defaults to the process's database. Tests pass a stand-in. */
-  database?: Pick<DrizzleDB, 'select' | 'selectDistinct' | 'insert' | 'update'>
+  database?: Pick<DrizzleDB, 'select' | 'selectDistinct' | 'insert' | 'update' | 'delete'>
 }
 
 /** The database handle, loaded on first use. */
-const loadDatabase = async (): Promise<Pick<DrizzleDB, 'select' | 'selectDistinct' | 'insert' | 'update'>> =>
+const loadDatabase = async (): Promise<Pick<DrizzleDB, 'select' | 'selectDistinct' | 'insert' | 'update' | 'delete'>> =>
   (await import('../db/drizzle')).getDrizzle()
 
 /** The row `db.getLists` returns for a served version. */
@@ -132,6 +166,82 @@ export function createPublishRepository(options: PublishRepositoryOptions = {}):
     return rows.map(toStoredSnapshot)
   }
 
+  const publishedColumns = {
+    cid: s.ipfsPublished.cid,
+    sha256: s.ipfsPublished.sha256,
+    kind: s.ipfsPublished.kind,
+    contentType: s.ipfsPublished.contentType,
+  }
+
+  const listPublishedObjects = async (kind: string): Promise<PublishedObjectRow[]> => {
+    const database = await handle()
+    return database.select(publishedColumns).from(s.ipfsPublished).where(eq(s.ipfsPublished.kind, kind))
+  }
+
+  const currentNotice = async (): Promise<PublishedObjectRow | null> => {
+    const database = await handle()
+    const [row] = await database
+      .select(publishedColumns)
+      .from(s.ipfsPublished)
+      .where(eq(s.ipfsPublished.kind, NOTICE_KIND))
+      .limit(1)
+    return row ?? null
+  }
+
+  const recordPublishedObject = async (row: RecordedObject): Promise<void> => {
+    const database = await handle()
+    await database
+      .insert(s.ipfsPublished)
+      .values({
+        cid: row.cid,
+        sha256: row.sha256,
+        kind: row.kind,
+        byteSize: row.byteSize,
+        contentType: row.contentType,
+        publishedAt: new Date(row.publishedAtMs),
+      })
+      .onConflictDoNothing()
+  }
+
+  const deletePublishedObject = async (cid: string): Promise<void> => {
+    const database = await handle()
+    await database.delete(s.ipfsPublished).where(eq(s.ipfsPublished.cid, cid))
+  }
+
+  const listImageAttribution = async (sha256s: readonly string[]): Promise<NoticeImage[]> => {
+    if (sha256s.length === 0) return []
+    const database = await handle()
+    const rows = await database
+      .select({
+        sha256: s.image.contentSha256,
+        uri: s.image.uri,
+        providerKey: s.provider.key,
+        entryLicense: s.listToken.license,
+        listLicense: s.list.license,
+        listLicenseUrl: s.list.licenseUrl,
+        listAttribution: s.list.attribution,
+      })
+      .from(s.image)
+      .leftJoin(s.listToken, eq(s.listToken.imageHash, s.image.imageHash))
+      .leftJoin(s.list, eq(s.list.listId, s.listToken.listId))
+      .leftJoin(s.provider, eq(s.provider.providerId, s.list.providerId))
+      .where(inArray(s.image.contentSha256, [...sha256s]))
+      .orderBy(asc(s.image.contentSha256), asc(s.image.imageHash), asc(s.listToken.listTokenId))
+    return firstAttributionPerSha(rows)
+  }
+
+  const orphanedImageObjects = async (): Promise<OrphanCandidate[]> => {
+    const database = await handle()
+    const storedFileNamed = database
+      .select({ one: sql`1` })
+      .from(s.image)
+      .where(eq(s.image.contentSha256, s.ipfsPublished.sha256))
+    return database
+      .select({ cid: s.ipfsPublished.cid, sha256: s.ipfsPublished.sha256 })
+      .from(s.ipfsPublished)
+      .where(and(eq(s.ipfsPublished.kind, IMAGE_KIND), notExists(storedFileNamed)))
+  }
+
   const recordSnapshot = async (snapshot: {
     listId: string
     sha256: string
@@ -141,16 +251,14 @@ export function createPublishRepository(options: PublishRepositoryOptions = {}):
   }): Promise<void> => {
     const database = await handle()
     const publishedAt = new Date(snapshot.publishedAtMs)
-    await database
-      .insert(s.ipfsPublished)
-      .values({
-        cid: snapshot.cid,
-        sha256: snapshot.sha256,
-        kind: LIST_SNAPSHOT_KIND,
-        byteSize: snapshot.byteSize,
-        publishedAt,
-      })
-      .onConflictDoNothing()
+    await recordPublishedObject({
+      cid: snapshot.cid,
+      sha256: snapshot.sha256,
+      kind: LIST_SNAPSHOT_KIND,
+      byteSize: snapshot.byteSize,
+      contentType: null,
+      publishedAtMs: snapshot.publishedAtMs,
+    })
     await database
       .insert(s.listIpfsSnapshot)
       .values({ listId: snapshot.listId, sha256: snapshot.sha256, cid: snapshot.cid, publishedAt })
@@ -191,5 +299,40 @@ export function createPublishRepository(options: PublishRepositoryOptions = {}):
     recordSnapshot,
     markUnpinned,
     findPublishedObject,
+    listPublishedObjects,
+    currentNotice,
+    recordPublishedObject,
+    deletePublishedObject,
+    listImageAttribution,
+    orphanedImageObjects,
   }
+}
+
+/** Keeps the first row of each digest. The rows arrive in a fixed order, so the choice is stable. */
+const firstAttributionPerSha = (
+  rows: readonly {
+    sha256: string | null
+    uri: string
+    providerKey: string | null
+    entryLicense: string | null
+    listLicense: string | null
+    listLicenseUrl: string | null
+    listAttribution: string | null
+  }[],
+): NoticeImage[] => {
+  const seen = new Set<string>()
+  const images: NoticeImage[] = []
+  for (const row of rows) {
+    if (row.sha256 === null || seen.has(row.sha256)) continue
+    seen.add(row.sha256)
+    images.push({
+      providerKey: row.providerKey,
+      uri: row.uri,
+      entryLicense: row.entryLicense,
+      listLicense: row.listLicense,
+      listLicenseUrl: row.listLicenseUrl,
+      listAttribution: row.listAttribution,
+    })
+  }
+  return images
 }

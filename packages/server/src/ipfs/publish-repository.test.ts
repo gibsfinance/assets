@@ -138,3 +138,88 @@ describe('createPublishRepository defaults', () => {
     expect(await defaulted.listPublishableLists()).toEqual([{ providerKey: 'example', listKey: 'main' }])
   })
 })
+
+describe('createPublishRepository object and notice methods', () => {
+  it('lists the rows of one kind', async () => {
+    harness.queueResult([{ cid: 'cid-1', sha256: 'a'.repeat(64), kind: 'image', contentType: 'image/png' }])
+    expect(await repository.listPublishedObjects('image')).toEqual([
+      { cid: 'cid-1', sha256: 'a'.repeat(64), kind: 'image', contentType: 'image/png' },
+    ])
+    expect(harness.queries[0].root).toBe('select')
+  })
+
+  it('answers the pinned notice, or null when none is pinned', async () => {
+    harness.queueResult([
+      { cid: 'cid-n', sha256: 'n'.repeat(64), kind: 'notice', contentType: 'text/plain; charset=utf-8' },
+    ])
+    expect(await repository.currentNotice()).toMatchObject({ cid: 'cid-n' })
+    harness.queueResult([])
+    expect(await repository.currentNotice()).toBeNull()
+  })
+
+  it('records an object and forgets one', async () => {
+    harness.queueResult([])
+    harness.queueResult([])
+    await repository.recordPublishedObject({
+      cid: 'cid-1',
+      sha256: 'a'.repeat(64),
+      kind: 'image',
+      byteSize: 3,
+      contentType: 'image/png',
+      publishedAtMs: 1,
+    })
+    expect(harness.queries[0].root).toBe('insert')
+    await repository.deletePublishedObject('cid-1')
+    expect(harness.queries[1].root).toBe('delete')
+  })
+
+  it('reads the attribution of each digest once, from the first list row, and leaves a digest with no row out', async () => {
+    expect(await repository.listImageAttribution([])).toEqual([])
+    harness.queueResult([
+      {
+        sha256: 'a'.repeat(64),
+        uri: 'https://x/a.png',
+        providerKey: 'p',
+        entryLicense: 'MIT',
+        listLicense: null,
+        listLicenseUrl: null,
+        listAttribution: null,
+      },
+      {
+        sha256: 'a'.repeat(64),
+        uri: 'https://x/a.png',
+        providerKey: 'q',
+        entryLicense: null,
+        listLicense: null,
+        listLicenseUrl: null,
+        listAttribution: null,
+      },
+      {
+        sha256: null,
+        uri: 'https://x/none',
+        providerKey: null,
+        entryLicense: null,
+        listLicense: null,
+        listLicenseUrl: null,
+        listAttribution: null,
+      },
+    ])
+    expect(await repository.listImageAttribution(['a'.repeat(64)])).toEqual([
+      {
+        providerKey: 'p',
+        uri: 'https://x/a.png',
+        entryLicense: 'MIT',
+        listLicense: null,
+        listLicenseUrl: null,
+        listAttribution: null,
+      },
+    ])
+  })
+
+  it('finds published images that no stored image names', async () => {
+    harness.queueResult([{ cid: 'cid-orphan', sha256: 'a'.repeat(64) }])
+    expect(await repository.orphanedImageObjects()).toEqual([{ cid: 'cid-orphan', sha256: 'a'.repeat(64) }])
+    const notExists = harness.queries[0].steps.find((step) => step.method === 'where')!.args[0]
+    expect(renderSql(notExists)).toContain('"image"."content_sha256"')
+  })
+})

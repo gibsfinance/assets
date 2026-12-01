@@ -6,9 +6,19 @@ import {
   EXIT_USAGE,
   parsePublishArguments,
   runIpfsCommand,
+  type IpfsCommandDependencies,
   type PublishRun,
 } from './publish-command'
 import type { PublishListsSummary } from './publish-lists'
+
+/** Dependencies the publish-lists tests do not use. A call to either fails the test. */
+const notCalled = () => Promise.reject(new Error('this command was not expected to run'))
+
+/** Runs the command with the image and orphan commands stubbed, so each test passes only what it uses. */
+const runCommand = (
+  argv: readonly string[],
+  dependencies: Pick<IpfsCommandDependencies, 'environment' | 'output' | 'publish'>,
+) => runIpfsCommand(argv, { publishImages: notCalled as never, unpinOrphans: notCalled as never, ...dependencies })
 
 const emptySummary = (overrides: Partial<PublishListsSummary> = {}): PublishListsSummary => ({
   dryRun: true,
@@ -62,7 +72,7 @@ describe('runIpfsCommand', () => {
   it('runs publish-lists with the settings from the environment, and prints the summary', async () => {
     const { output, printed } = collectingOutput()
     const publish = vi.fn(async (_run: PublishRun) => emptySummary({ newSnapshots: 2 }))
-    const code = await runIpfsCommand(['publish-lists', '--no-dry-run'], {
+    const code = await runCommand(['publish-lists', '--no-dry-run'], {
       environment: { IPFS_PUBLISH_PINATA_TOKEN: 'secret' },
       output,
       publish,
@@ -78,7 +88,7 @@ describe('runIpfsCommand', () => {
 
   it('exits 1 when any step failed, after the summary is printed', async () => {
     const { output, printed } = collectingOutput()
-    const code = await runIpfsCommand(['publish-lists'], {
+    const code = await runCommand(['publish-lists'], {
       environment: {},
       output,
       publish: async () => emptySummary({ failures: [{ target: 'example/main', message: 'down' }] }),
@@ -89,7 +99,7 @@ describe('runIpfsCommand', () => {
 
   it('exits 1 with one line that names a missing setting', async () => {
     const { output, errors } = collectingOutput()
-    const code = await runIpfsCommand(['publish-lists', '--no-dry-run'], {
+    const code = await runCommand(['publish-lists', '--no-dry-run'], {
       environment: {},
       output,
       publish: async () => {
@@ -103,7 +113,7 @@ describe('runIpfsCommand', () => {
   it('lets any other error through to the caller', async () => {
     const { output } = collectingOutput()
     await expect(
-      runIpfsCommand(['publish-lists'], {
+      runCommand(['publish-lists'], {
         environment: {},
         output,
         publish: async () => {
@@ -116,7 +126,7 @@ describe('runIpfsCommand', () => {
   it('answers a command it does not know with the usage line', async () => {
     const { output, errors } = collectingOutput()
     const publish = vi.fn(async () => emptySummary())
-    expect(await runIpfsCommand(['publish-everything'], { environment: {}, output, publish })).toBe(EXIT_USAGE)
+    expect(await runCommand(['publish-everything'], { environment: {}, output, publish })).toBe(EXIT_USAGE)
     expect(errors[0]).toContain('usage: ipfs publish-lists')
     expect(publish).not.toHaveBeenCalled()
   })
@@ -124,8 +134,117 @@ describe('runIpfsCommand', () => {
   it('answers a bad option with the reason and the usage line', async () => {
     const { output, errors } = collectingOutput()
     const publish = vi.fn(async () => emptySummary())
-    expect(await runIpfsCommand(['publish-lists', '--bogus'], { environment: {}, output, publish })).toBe(EXIT_USAGE)
+    expect(await runCommand(['publish-lists', '--bogus'], { environment: {}, output, publish })).toBe(EXIT_USAGE)
     expect(errors[0]).toContain('usage: ipfs publish-lists')
     expect(publish).not.toHaveBeenCalled()
+  })
+})
+
+describe('publish-images and unpin-orphans commands', () => {
+  const summary = {
+    dryRun: true,
+    imagesConsidered: 0,
+    alreadyPublished: 0,
+    newImages: 0,
+    failures: [],
+    notice: { outcome: 'none', cid: null, sha256: null, releasedPrevious: 0, failures: [] },
+  }
+
+  it('reads --limit and runs publish-images with the limit', async () => {
+    const { output } = collectingOutput()
+    const publishImages = vi.fn(async () => summary as never)
+    const code = await runIpfsCommand(['publish-images', '--limit', '3', '--no-dry-run'], {
+      environment: {},
+      output,
+      publish: notCalled as never,
+      publishImages,
+      unpinOrphans: notCalled as never,
+    })
+    expect(code).toBe(EXIT_OK)
+    expect(publishImages).toHaveBeenCalledWith(expect.objectContaining({ dryRun: false, limit: 3 }))
+  })
+
+  it('runs publish-images without a limit in a dry run by default', async () => {
+    const publishImages = vi.fn(async () => summary as never)
+    await runIpfsCommand(['publish-images'], {
+      environment: {},
+      output: collectingOutput().output,
+      publish: notCalled as never,
+      publishImages,
+      unpinOrphans: notCalled as never,
+    })
+    expect(publishImages).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true }))
+  })
+
+  it('refuses a --limit that is not a whole number of at least one', async () => {
+    const { output, errors } = collectingOutput()
+    expect(
+      await runIpfsCommand(['publish-images', '--limit', '0'], {
+        environment: {},
+        output,
+        publish: notCalled as never,
+        publishImages: notCalled as never,
+        unpinOrphans: notCalled as never,
+      }),
+    ).toBe(EXIT_USAGE)
+    expect(errors[0]).toContain('--limit needs a whole number')
+  })
+
+  it('refuses an unknown flag on publish-images', async () => {
+    const { output, errors } = collectingOutput()
+    expect(
+      await runIpfsCommand(['publish-images', '--bogus'], {
+        environment: {},
+        output,
+        publish: notCalled as never,
+        publishImages: notCalled as never,
+        unpinOrphans: notCalled as never,
+      }),
+    ).toBe(EXIT_USAGE)
+    expect(errors[0]).toContain('usage: ipfs publish-lists')
+  })
+
+  it('runs unpin-orphans, dry run by default, and fails the exit code on a failure', async () => {
+    const unpinOrphans = vi.fn(async () => ({
+      dryRun: true,
+      candidates: 1,
+      unpinned: 0,
+      failures: [{ target: 'cid-1', message: 'this key may not unpin' }],
+    }))
+    const { output } = collectingOutput()
+    const code = await runIpfsCommand(['unpin-orphans'], {
+      environment: {},
+      output,
+      publish: notCalled as never,
+      publishImages: notCalled as never,
+      unpinOrphans,
+    })
+    expect(code).toBe(EXIT_FAILED)
+    expect(unpinOrphans).toHaveBeenCalledWith(expect.objectContaining({ dryRun: true }))
+  })
+
+  it('refuses an unknown flag on unpin-orphans and runs with --no-dry-run', async () => {
+    const { output, errors } = collectingOutput()
+    expect(
+      await runIpfsCommand(['unpin-orphans', '--nope'], {
+        environment: {},
+        output,
+        publish: notCalled as never,
+        publishImages: notCalled as never,
+        unpinOrphans: notCalled as never,
+      }),
+    ).toBe(EXIT_USAGE)
+    expect(errors).toHaveLength(1)
+    const unpinOrphans = vi.fn(async () => ({ dryRun: false, candidates: 0, unpinned: 0, failures: [] }))
+    expect(
+      await runIpfsCommand(['unpin-orphans', '--no-dry-run'], {
+        environment: {},
+        output,
+        publish: notCalled as never,
+        publishImages: notCalled as never,
+        unpinOrphans,
+      }),
+    ).toBe(EXIT_OK)
+    expect(unpinOrphans).toHaveBeenCalledWith(expect.objectContaining({ dryRun: false }))
   })
 })

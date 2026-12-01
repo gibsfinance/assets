@@ -12,3 +12,6 @@ export const IMAGE_KIND = 'image'
 
 /** The `kind` the NOTICE file carries. At most one notice is pinned at a time. */
 export const NOTICE_KIND = 'notice'
+
+/** The media type of the notice. Plain text, so a browser shows it rather than running it. */
+export const NOTICE_CONTENT_TYPE = 'text/plain; charset=utf-8'
