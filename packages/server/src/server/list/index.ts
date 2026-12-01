@@ -24,6 +24,7 @@ router.get(
     createListIpfsIndexHandler({
       currentList: publishedRepository.currentList,
       snapshotsOfList: publishedRepository.snapshotsOfList,
+      currentNotice: publishedRepository.currentNotice,
       publicBaseUrl: readIpfsSettings(process.env).publicBaseUrl,
     }),
   ),

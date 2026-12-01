@@ -40,6 +40,9 @@ const DEFAULT_LOGO_ENTRY = {
   sources: ['fixture/main'],
 }
 
+// The published-copy lookup reads the database. Stand it in with an empty answer here.
+vi.mock('../../ipfs/published-image-cids', () => ({ lookupPublishedImageCids: async () => new Map() }))
+
 describe('normalizeTokens default logo output', () => {
   it('is byte-identical to the fixture whether the logo resolver is omitted or keeps gib logos', () => {
     const omitted = JSON.stringify(normalizeTokensForLogos(logoLinkRows, [], new Set()))

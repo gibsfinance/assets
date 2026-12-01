@@ -181,7 +181,7 @@ const LOGO_ADDRESSES_QUERY_PARAM = {
   name: 'logoAddresses',
   in: 'query' as const,
   description:
-    'Where each logo address points. `gib` (default) keeps every gib.show address. `ipfs` gives `ipfs://<cid>` for a token whose winning image has a published IPFS copy; every other token keeps its gib.show address. Until publishing is wired in, `ipfs` returns the same logos as `gib`.',
+    'Where each logo address points. `gib` (default) keeps every gib.show address. `ipfs` gives `ipfs://<cid>` for a token whose winning image has a published IPFS copy; every other token keeps its gib.show address, so `ipfs` never removes a logo.',
   schema: { type: 'string' as const, enum: ['gib', 'ipfs'], default: 'gib' },
 }
 
@@ -685,7 +685,7 @@ export const openapi = {
         tags: ['Token Endpoints'],
         summary: 'Where a token list can be read on IPFS',
         description:
-          'Names the newest pinned IPFS snapshot of a list, its ipfs:// address, public gateway addresses, and the older snapshots still pinned. A list that was never published to IPFS is a 404.',
+          'Names the newest pinned IPFS snapshot of a list, its ipfs:// address, public gateway addresses, and the older snapshots still pinned. The `notice` field names the pinned NOTICE file that lists the source and licence of every published logo, or is null when none is pinned. A list that was never published to IPFS is a 404.',
         'x-example': '/list/pulsex/extended/ipfs',
         parameters: [PROVIDER_KEY_PARAM, LIST_KEY_PARAM],
         responses: {

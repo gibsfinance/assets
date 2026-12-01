@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+const lookupPublished = vi.hoisted(() => vi.fn(async (_sha256s: readonly string[]) => new Map<string, string>()))
+vi.mock('../../ipfs/published-image-cids', () => ({ lookupPublishedImageCids: lookupPublished }))
+
 import { hashBytes } from '../../image-store/hash'
 import {
   LOGO_ADDRESS_MODES,
@@ -109,11 +112,12 @@ describe('ipfsLogoResolver', () => {
 })
 
 describe('defaults', () => {
-  it('the default lookup knows no published copy, so ipfs rewrites nothing until publishing is wired', async () => {
+  it('the default lookup answers from the published image table, through the one query', async () => {
+    lookupPublished.mockResolvedValueOnce(new Map([[SHA_A, 'cid-a']]))
     const resolve = await ipfsLogoResolver([{ ext: '.png', contentSha256: SHA_A }], defaultCidLookup)
 
-    expect(resolve({ ext: '.png', contentSha256: SHA_A })).toBeUndefined()
-    expect(await defaultCidLookup([SHA_A])).toEqual(new Map())
+    expect(resolve({ ext: '.png', contentSha256: SHA_A })).toBe('ipfs://cid-a')
+    expect(lookupPublished).toHaveBeenCalledWith([SHA_A])
   })
 
   it('the gib resolver never rewrites a logo', () => {

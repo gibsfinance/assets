@@ -26,6 +26,8 @@ export type ListIpfsIndex = {
   gateways: string[]
   publishedAt: string
   previous: { cid: string; publishedAt: string }[]
+  /** The pinned NOTICE file that names the sources of the published logos, or null when none is pinned. */
+  notice: { cid: string; uri: string } | null
 }
 
 /** Public gateways that serve any CID, in the order a reader should try them. */
@@ -48,11 +50,13 @@ export const gatewayAddressesFor = (publicBaseUrl: string, cid: string): string[
  *
  * @param snapshots Every snapshot row of one list.
  * @param publicBaseUrl See {@link gatewayAddressesFor}.
+ * @param notice The pinned notice's CID, or null when none is pinned.
  * @returns The index, or null when no snapshot is pinned.
  */
 export const buildListIpfsIndex = (
   snapshots: readonly ListIpfsSnapshot[],
   publicBaseUrl: string,
+  notice: { cid: string } | null = null,
 ): ListIpfsIndex | null => {
   const pinnedNewestFirst = snapshots
     .filter((row) => row.unpinnedAtMs === null)
@@ -66,6 +70,7 @@ export const buildListIpfsIndex = (
     gateways: gatewayAddressesFor(publicBaseUrl, newest.cid),
     publishedAt: new Date(newest.publishedAtMs).toISOString(),
     previous: older.map((row) => ({ cid: row.cid, publishedAt: new Date(row.publishedAtMs).toISOString() })),
+    notice: notice === null ? null : { cid: notice.cid, uri: `ipfs://${notice.cid}` },
   }
 }
 
@@ -74,6 +79,8 @@ export type ListIpfsIndexOptions = {
   /** The version `/list/:p/:l` serves, or null when none is served. */
   currentList: (providerKey: string, listKey: string) => Promise<{ listId: string } | null>
   snapshotsOfList: (listId: string) => Promise<ListIpfsSnapshot[]>
+  /** The pinned notice, or null when none is pinned. */
+  currentNotice: () => Promise<{ cid: string } | null>
   publicBaseUrl: string
 }
 
@@ -84,7 +91,11 @@ const resolveIndex = async (
 ): Promise<ListIpfsIndex | null> => {
   const current = await options.currentList(providerKey, listKey)
   if (current === null) return null
-  return buildListIpfsIndex(await options.snapshotsOfList(current.listId), options.publicBaseUrl)
+  return buildListIpfsIndex(
+    await options.snapshotsOfList(current.listId),
+    options.publicBaseUrl,
+    await options.currentNotice(),
+  )
 }
 
 /**

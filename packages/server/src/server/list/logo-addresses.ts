@@ -12,6 +12,7 @@
  */
 import createError from 'http-errors'
 import { isPublishableImage } from '../../ipfs-publishable'
+import { lookupPublishedImageCids } from '../../ipfs/published-image-cids'
 
 /** Every value `logoAddresses` accepts. */
 export const LOGO_ADDRESS_MODES = ['gib', 'ipfs'] as const
@@ -34,11 +35,8 @@ export type LogoResolver = (row: LogoRow) => string | undefined
  */
 export type CidLookup = (sha256s: readonly string[]) => Promise<ReadonlyMap<string, string>>
 
-/**
- * The lookup used until publishing is wired in. It knows no published copies, so `ipfs` rewrites
- * nothing and the response matches `gib` byte for byte apart from its cache key.
- */
-export const defaultCidLookup: CidLookup = async () => new Map()
+/** The lookup the routes use: the published image of each digest, read from `ipfs_published`. */
+export const defaultCidLookup: CidLookup = (sha256s) => lookupPublishedImageCids(sha256s)
 
 /** The resolver that never rewrites a logo. Used for the `gib` mode. */
 export const keepGibLogos: LogoResolver = () => undefined

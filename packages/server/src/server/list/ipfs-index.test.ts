@@ -29,6 +29,7 @@ describe('buildListIpfsIndex', () => {
       BASE,
     )
     expect(index).toEqual({
+      notice: null,
       cid: 'cid-new',
       sha256: 'b'.repeat(64),
       uri: 'ipfs://cid-new',
@@ -94,6 +95,7 @@ describe('createListIpfsIndexHandler', () => {
     const { sent, thrown } = await runHandler({
       currentList: async () => ({ listId: 'list-a' }),
       snapshotsOfList: async () => [row({ cid: 'cid-1' })],
+      currentNotice: async () => null,
       publicBaseUrl: BASE,
     })
     expect(thrown).toBeUndefined()
@@ -105,6 +107,7 @@ describe('createListIpfsIndexHandler', () => {
     const { thrown } = await runHandler({
       currentList: async () => null,
       snapshotsOfList: async () => [],
+      currentNotice: async () => null,
       publicBaseUrl: BASE,
     })
     expect(thrown).toMatchObject({ status: 404 })
@@ -114,6 +117,7 @@ describe('createListIpfsIndexHandler', () => {
     const { thrown } = await runHandler({
       currentList: async () => ({ listId: 'list-a' }),
       snapshotsOfList: async () => [],
+      currentNotice: async () => null,
       publicBaseUrl: BASE,
     })
     expect(thrown).toMatchObject({ status: 404 })
