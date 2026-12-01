@@ -81,3 +81,9 @@ Each list keeps its newest three pinned snapshots. An older snapshot is unpinned
 ## Not published yet
 
 Vector images, raster images and the notice file are not published to IPFS yet. Those are planned for a later release. Until then, a list's logo addresses keep pointing at this server.
+
+## Environments that share one Pinata account
+
+Pinata stores one copy of a file, and identical files share one pin. If two environments, such as staging and production, use one Pinata account, an unpin from one of them can remove content the other still serves.
+
+So every environment that does not own the account must use a key with no unpin right. Pinata then refuses an unpin with HTTP 403. The publisher reports that refusal as a failure for the content identifier, names the missing right, and keeps the record, so the content stays marked as pinned. Only the production key may unpin.
