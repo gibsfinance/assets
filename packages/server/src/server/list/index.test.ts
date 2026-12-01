@@ -5,6 +5,9 @@
  * handler — not that some other route happened to also 200.
  */
 import { describe, it, expect, vi, beforeAll } from 'vitest'
+vi.mock('../../ipfs/publish-repository', () => ({
+  createPublishRepository: () => ({ currentList: vi.fn(), snapshotsOfList: vi.fn() }),
+}))
 import express from 'express'
 import request from 'supertest'
 

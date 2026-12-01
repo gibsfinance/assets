@@ -20,6 +20,7 @@
 import { ImageStoreConfigurationError } from './configuration-error'
 import type { BlobCidIndex } from './cid-index'
 import { hashBytes, assertSha256Hex } from './hash'
+import { rawCidFromSha256 } from '../ipfs/cid'
 import {
   BlobStoreError,
   expectStatus,
@@ -70,10 +71,32 @@ export const IPFS_PROVIDER_NAMES = Object.keys(IPFS_PROVIDERS) as IpfsProviderNa
 /** Block size for added files: the largest a gateway and every pinning service accept as one block. */
 export const IPFS_CHUNK_SIZE = 1_048_576
 
+/** What a caller may say about bytes it adds. `name` labels the pin where the provider shows names. */
+/** Files up to this size are one raw block, so Pinata's content identifier for them is known in advance. */
+export const SINGLE_BLOCK_BYTES = 262_144
+
+/**
+ * Checks that Pinata pinned the file itself. Pinata wrapped a file in a directory when its name held a
+ * `/`, and then the answer is the directory's identifier, not the file's. A file of one block must have
+ * exactly the raw identifier of its digest. Larger files are chunked, so their answer is accepted as is.
+ *
+ * @throws BlobStoreError naming both identifiers, when a one-block file came back under another.
+ */
+export function assertPinataAnswerIsFile(bytes: Uint8Array, answered: string): void {
+  if (bytes.byteLength > SINGLE_BLOCK_BYTES) return
+  const expected = rawCidFromSha256(hashBytes(bytes))
+  if (answered === expected) return
+  throw new BlobStoreError(
+    `pinata answered ${answered} for a file whose content identifier is ${expected}; the file was not pinned as itself, so nothing was recorded`,
+  )
+}
+
+export type PinningAddOptions = { name?: string }
+
 /** Adds bytes to IPFS and removes them again. */
 export interface PinningClient {
   /** Adds bytes, keeps them pinned, and returns their content identifier. */
-  add(bytes: Uint8Array): Promise<string>
+  add(bytes: Uint8Array, options?: PinningAddOptions): Promise<string>
   /** Stops holding the content. Not being pinned is not an error. */
   unpin(cid: string): Promise<void>
 }
@@ -140,15 +163,21 @@ export function createPinningClient(options: PinningClientOptions): PinningClien
   }
 
   const pinata: PinningClient = {
-    add: async (bytes) => {
-      const form = fileForm(bytes, { pinataOptions: JSON.stringify({ cidVersion: 1 }) })
+    add: async (bytes, options = {}) => {
+      const metadata: Record<string, string> =
+        options.name === undefined ? {} : { pinataMetadata: JSON.stringify({ name: options.name }) }
+      const form = fileForm(bytes, { pinataOptions: JSON.stringify({ cidVersion: 1 }), ...metadata })
       const response = await expectStatus(await send('POST', `${apiUrl}/pinning/pinFileToIPFS`, form), 'pinata add')
       const { IpfsHash } = (await response.json()) as { IpfsHash?: string }
       if (!IpfsHash) throw new BlobStoreError('pinata add answered without a content identifier')
+      assertPinataAnswerIsFile(bytes, IpfsHash)
       return IpfsHash
     },
     unpin: async (cid) => {
       const response = await send('DELETE', `${apiUrl}/pinning/unpin/${encodeURIComponent(cid)}`)
+      // A key without the unpin right is refused. Staging and production share one Pinata account and
+      // identical files share one pin, so an unpin from a key without the right must fail, not succeed.
+      if (response.status === 403) throw new BlobStoreError(`pinata unpin refused for ${cid}: this key may not unpin`)
       await expectStatus(response, 'pinata unpin', [200, 404])
     },
   }

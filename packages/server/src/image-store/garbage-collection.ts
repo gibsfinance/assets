@@ -5,6 +5,10 @@
  * A file is written before the row that names it commits, so a rollback, a crash, or a row that
  * is later deleted or re-pointed (a re-collected image whose bytes changed, a purged
  * placeholder) leaves a file behind. Nothing else removes it.
+ *
+ * A file is kept when a row names it in either `image` or `ipfs_published`. The second keeps the
+ * bytes of every IPFS snapshot this server has pinned, including ones since unpinned, so
+ * `/ipfs/:cid` can still serve them.
  */
 import { and, asc, gt, isNotNull, sql as dsql } from 'drizzle-orm'
 import { getDrizzle, type DrizzleDB } from '../db/drizzle'
@@ -52,39 +56,66 @@ export type GarbageCollectionSummary = {
 }
 
 /**
- * Reads every digest the `image` table names into a set, a page at a time, in digest order.
- * The set is the only thing held in memory: about a hundred bytes per distinct image.
+ * Reads digests a page at a time, in digest order, until a page comes back empty. `readPage`
+ * receives the last digest read so far, and returns the next page after it.
+ */
+async function readDigestPages(readPage: (cursor: string) => Promise<string[]>): Promise<string[]> {
+  const digests: string[] = []
+  let cursor = ''
+  for (;;) {
+    const page = await readPage(cursor)
+    if (page.length === 0) return digests
+    digests.push(...page)
+    cursor = page[page.length - 1]
+  }
+}
+
+/**
+ * Reads every digest a row names into a set. Two tables name digests: `image` (the bytes a served
+ * image is) and `ipfs_published` (the bytes of each IPFS snapshot, which `/ipfs/:cid` serves from
+ * this store). The set is the only thing held in memory: about a hundred bytes per distinct digest.
  */
 async function readReferencedDigests(
   database: NonNullable<GarbageCollectionOptions['database']>,
 ): Promise<Set<string>> {
-  const referenced = new Set<string>()
-  let cursor = ''
-  for (;;) {
+  const imageDigests = await readDigestPages(async (cursor) => {
     const rows = await database
       .selectDistinct({ sha256: s.image.contentSha256 })
       .from(s.image)
       .where(and(isNotNull(s.image.contentSha256), gt(s.image.contentSha256, cursor)))
       .orderBy(asc(s.image.contentSha256))
       .limit(REFERENCED_PAGE_SIZE)
-    if (rows.length === 0) return referenced
-    for (const row of rows) referenced.add(row.sha256 as string)
-    cursor = rows[rows.length - 1].sha256 as string
-  }
+    return rows.map((row) => row.sha256 as string)
+  })
+  const publishedDigests = await readDigestPages(async (cursor) => {
+    const rows = await database
+      .selectDistinct({ sha256: s.ipfsPublished.sha256 })
+      .from(s.ipfsPublished)
+      .where(gt(s.ipfsPublished.sha256, cursor))
+      .orderBy(asc(s.ipfsPublished.sha256))
+      .limit(REFERENCED_PAGE_SIZE)
+    return rows.map((row) => row.sha256)
+  })
+  return new Set([...imageDigests, ...publishedDigests])
 }
 
 /**
  * Whether any row names this digest right now. The last check before a file is removed, so a row
- * committed after the referenced set was read still protects its file.
+ * committed after the referenced set was read still protects its file. An IPFS snapshot published
+ * while the run is going is checked here too: its bytes are written before its row is.
  */
 async function isReferencedNow(
   database: NonNullable<GarbageCollectionOptions['database']>,
   sha256: string,
 ): Promise<boolean> {
-  const { rows } = await database.execute<{ found: number }>(
+  const { rows: imageRows } = await database.execute<{ found: number }>(
     dsql`SELECT 1 AS found FROM ${s.image} WHERE ${s.image.contentSha256} = ${sha256} LIMIT 1`,
   )
-  return rows.length > 0
+  if (imageRows.length > 0) return true
+  const { rows: publishedRows } = await database.execute<{ found: number }>(
+    dsql`SELECT 1 AS found FROM ${s.ipfsPublished} WHERE ${s.ipfsPublished.sha256} = ${sha256} LIMIT 1`,
+  )
+  return publishedRows.length > 0
 }
 
 /**

@@ -59,6 +59,12 @@ const isRetryable = (status: number): boolean => status === 429 || status >= 500
 
 const wait = (milliseconds: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, milliseconds))
 
+/** The wait a Retry-After header asks for, in milliseconds. Zero when it is absent or not a whole number of seconds. */
+const readRetryAfterMilliseconds = (response: Response): number => {
+  const seconds = Number(response.headers.get('retry-after'))
+  return Number.isInteger(seconds) && seconds > 0 ? seconds * 1000 : 0
+}
+
 /**
  * Sends a request, asking again after a network failure, a 429 or a 5xx answer.
  *
@@ -88,8 +94,9 @@ export async function sendWithRetry(
       continue
     }
     if (isLastAttempt || !isRetryable(response.status)) return response
+    const retryAfterMilliseconds = readRetryAfterMilliseconds(response)
     await response.body?.cancel()
-    await sleep(RETRY_BASE_DELAY_MS * 2 ** attempt)
+    await sleep(Math.max(RETRY_BASE_DELAY_MS * 2 ** attempt, retryAfterMilliseconds))
   }
 }
 

@@ -54,7 +54,7 @@ The rules below are generated from the committed rules file, `packages/docs/src/
 **content**
 
 ```text
-(http.request.uri.path wildcard r"/image/*") or (http.request.uri.path wildcard r"/list/*") or (http.request.uri.path wildcard r"/token/*") or (http.request.uri.path wildcard r"/sprite/*") or (http.request.uri.path wildcard r"/stats") or (http.request.uri.path wildcard r"/networks")
+(http.request.uri.path wildcard r"/image/*") or (http.request.uri.path wildcard r"/list/*") or (http.request.uri.path wildcard r"/token/*") or (http.request.uri.path wildcard r"/sprite/*") or (http.request.uri.path wildcard r"/ipfs/*") or (http.request.uri.path wildcard r"/stats") or (http.request.uri.path wildcard r"/networks")
 ```
 
 **page: cache index.html at the edge for 60s**

@@ -1,5 +1,6 @@
 import { hashBytes } from '../hash'
 import type { FetchFunction } from '../http'
+import { rawCidFromSha256 } from '../../ipfs/cid'
 
 /** What a gateway of the fake does when asked for content. */
 export type GatewayBehavior = 'serves' | 'has-nothing' | 'serves-wrong-bytes' | 'is-down'
@@ -46,6 +47,12 @@ export function createFakeIpfs(options: FakeIpfsOptions = {}): FakeIpfs {
   let emptyAdd = false
 
   const cidOf = (bytes: Uint8Array): string => `bafkfake${hashBytes(bytes).split('').reverse().join('').slice(0, 48)}`
+  const pinataCidOf = (bytes: Uint8Array, form: FormData): string => {
+    const metadata = form.get('pinataMetadata')
+    const name = typeof metadata === 'string' ? (JSON.parse(metadata) as { name?: string }).name : undefined
+    if (name?.includes('/') === true) return cidOf(bytes)
+    return bytes.length <= 262_144 ? rawCidFromSha256(hashBytes(bytes)) : cidOf(bytes)
+  }
 
   const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status })
 
@@ -100,8 +107,10 @@ export function createFakeIpfs(options: FakeIpfsOptions = {}): FakeIpfs {
         emptyAdd = false
         return json({})
       }
-      pins.set(cidOf(bytes), bytes)
-      return json({ IpfsHash: cidOf(bytes), PinSize: bytes.length })
+      // Like Pinata: a one-block file gets its raw identifier, unless its name holds a "/", which wraps it in a folder.
+      const pinned = pinataCidOf(bytes, form)
+      pins.set(pinned, bytes)
+      return json({ IpfsHash: pinned, PinSize: bytes.length })
     }
     if (url.href.startsWith(`${pinataApi}/pinning/unpin/`)) {
       const cid = decodeURIComponent(url.pathname.split('/').pop() as string)

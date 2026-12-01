@@ -34,6 +34,8 @@ const storeWith = async (blobs: Record<string, number>) => {
 const queueReferenced = (...pages: string[][]) => {
   for (const page of pages) harness.queueResult(page.map((sha256) => ({ sha256 })))
   if (pages[pages.length - 1].length > 0) harness.queueResult([])
+  // The read of IPFS snapshot digests follows the image read. Tests that name one queue it themselves.
+  harness.queueResult([])
 }
 
 describe('collectGarbage', () => {
@@ -50,7 +52,9 @@ describe('collectGarbage', () => {
   it('deletes a file no row names once it is older than the grace period', async () => {
     const { store, digests } = await storeWith({ keep: 30, orphan: 30 })
     queueReferenced([digests.keep])
-    harness.queueResult({ rows: [] }) // the last look before deleting: still nothing names it
+    // The last looks before deleting, in each table: still nothing names it.
+    harness.queueResult({ rows: [] })
+    harness.queueResult({ rows: [] })
 
     const summary = await collectGarbage({ database: fakeDatabase, store, now: () => NOW, dryRun: false })
 
@@ -141,6 +145,7 @@ describe('collectGarbage', () => {
     store.delete = async () => false
     queueReferenced([])
     harness.queueResult({ rows: [] })
+    harness.queueResult({ rows: [] })
 
     const summary = await collectGarbage({ database: fakeDatabase, store, now: () => NOW, dryRun: false })
 
@@ -155,12 +160,40 @@ describe('collectGarbage', () => {
 
     expect(summary.referenced).toBe(2)
     const selects = harness.queries.filter((query) => query.root === 'selectDistinct')
-    expect(selects).toHaveLength(3)
+    // Three pages of image digests (two named, then the empty end), then the one published read.
+    expect(selects).toHaveLength(4)
     const where = (index: number) => selects[index].steps.find((step) => step.method === 'where')?.args[0]
     expect(sqlParams(where(0))).toContain('')
     expect(sqlParams(where(1))).toContain(digests.one)
     expect(sqlParams(where(2))).toContain(digests.two)
     expect(renderSql(where(0))).toContain('"image"."content_sha256" is not null')
+  })
+
+  it('keeps a file an IPFS snapshot names, however old', async () => {
+    const { store, digests } = await storeWith({ snapshot: 30 })
+    harness.queueResult([])
+    harness.queueResult([{ sha256: digests.snapshot }])
+    harness.queueResult([])
+
+    const summary = await collectGarbage({ database: fakeDatabase, store, now: () => NOW, dryRun: false })
+
+    expect(summary).toMatchObject({ referenced: 1, unreferenced: 0, deleted: 0 })
+    expect(store.blobs.size).toBe(1)
+  })
+
+  it('checks IPFS snapshots once more before deleting, and keeps a file one has named since the set was read', async () => {
+    const { store } = await storeWith({ late: 30 })
+    queueReferenced([])
+    harness.queueResult({ rows: [] })
+    harness.queueResult({ rows: [{ found: 1 }] })
+
+    const summary = await collectGarbage({ database: fakeDatabase, store, now: () => NOW, dryRun: false })
+
+    expect(summary).toMatchObject({ referenced: 1, unreferenced: 0, deleted: 0 })
+    expect(store.blobs.size).toBe(1)
+    const lookups = harness.queries.filter((query) => query.root === 'execute')
+    expect(lookups).toHaveLength(2)
+    expect(renderSql(lookups[1].steps[0].args[0])).toContain('"ipfs_published"."sha256" = $1 LIMIT 1')
   })
 
   it('has nothing to do for an empty store', async () => {

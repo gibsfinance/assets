@@ -12,6 +12,9 @@ import { openapi } from './openapi'
 import { LLMS_TXT } from './llms-txt'
 import { getSkillDoc, getTerms } from './docs'
 import config from '../../config'
+import { getImageStore } from '../image-store'
+import { createIpfsObjectHandler } from '../ipfs/serve'
+import { createPublishRepository } from '../ipfs/publish-repository'
 
 export const router = Router() as Router
 
@@ -46,6 +49,18 @@ router.use('/image', imageRouter)
 router.get('/sprite/:providerKey/:listKey/sheet', nextOnError(sprite.sheet))
 router.get('/sprite/:providerKey/:listKey/sheet.css', nextOnError(sprite.stylesheet))
 router.get('/sprite/:providerKey/:listKey', nextOnError(sprite.manifest))
+
+// gib.show/ipfs: content this server published to IPFS, served from our own store
+const publishedObjects = createPublishRepository()
+router.get(
+  '/ipfs/:cid',
+  nextOnError(
+    createIpfsObjectHandler({
+      findPublishedObject: publishedObjects.findPublishedObject,
+      getStore: getImageStore,
+    }),
+  ),
+)
 
 // gib.show/list
 router.use('/list', listRouter)

@@ -133,11 +133,12 @@ const fetchStatus = async (
 const IMAGE_PROBE_CHAIN = '1'
 const IMAGE_PROBE_TOKEN = '0xdAC17F958D2ee523a2206206994597C13D831ec7' // USDT on Ethereum
 
-type EndpointCase = { label: string; path: string; expectContentType?: string }
+type EndpointCase = { label: string; path: string; expectContentType?: string; expectStatus?: number }
 
 const endpointCases = (haveEthereum: boolean): EndpointCase[] => [
   { label: '/networks', path: '/networks' },
   { label: '/list', path: '/list' },
+  { label: '/ipfs (refused)', path: '/ipfs/not-a-cid', expectStatus: 400 },
   ...(haveEthereum
     ? [
         { label: 'image (default)', path: `/image/${IMAGE_PROBE_CHAIN}/${IMAGE_PROBE_TOKEN}` },
@@ -220,7 +221,7 @@ const main = async () => {
     try {
       const { status, contentType, elapsed } = await fetchStatus(`${args.url}${c.path}`, args.timeoutMs)
       const problems: string[] = []
-      if (status !== 200) problems.push(`status ${status}`)
+      if (status !== (c.expectStatus ?? 200)) problems.push(`status ${status}`)
       if (c.expectContentType && !contentType.startsWith(c.expectContentType)) {
         problems.push(`content-type "${contentType}" (expected ${c.expectContentType})`)
       }

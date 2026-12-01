@@ -113,3 +113,9 @@ Returns a token list that merges tokens across providers for one chain, using a 
 ## Rebuild a cached answer
 
 Several endpoints sit behind a server cache. The operator can force a rebuild with `refresh=1` and an admin bearer token. Without a valid token the request is rejected with 401, and it is never served from the cache. Refresh responses carry `cache-control: no-store`. You do not need this as a normal user.
+
+## Read a list from IPFS
+
+Each list that has a served version is also published to IPFS as a copy with a fixed public address. `GET /list/{providerKey}/{listKey}/ipfs` returns the newest pinned copy, with its `ipfs://` address, public gateway addresses, and the older copies still pinned. A list that was never published answers 404.
+
+`GET /ipfs/{cid}` returns the bytes of a published copy. The server answers only for content it published. Any other content identifier answers 404, and a value that is not a content identifier answers 400. A published copy never changes, so the response may be kept for a year. See [IPFS copies of token lists](/self-hosting/ipfs/) for how the copies are made and kept.

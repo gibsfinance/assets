@@ -707,7 +707,7 @@ export const LICENSE_LINK_HEADER = '<https://gib.show/terms>; rel="license"'
  * licence is still reported — computed once, correctly, it does not need
  * re-justifying — just without a url or attribution to accompany it.
  */
-function resolveEffectiveSource({
+export function resolveEffectiveSource({
   uri,
   providerKey,
   entryLicense,
