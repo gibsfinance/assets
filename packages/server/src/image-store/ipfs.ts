@@ -70,10 +70,13 @@ export const IPFS_PROVIDER_NAMES = Object.keys(IPFS_PROVIDERS) as IpfsProviderNa
 /** Block size for added files: the largest a gateway and every pinning service accept as one block. */
 export const IPFS_CHUNK_SIZE = 1_048_576
 
+/** What a caller may say about bytes it adds. `name` labels the pin where the provider shows names. */
+export type PinningAddOptions = { name?: string }
+
 /** Adds bytes to IPFS and removes them again. */
 export interface PinningClient {
   /** Adds bytes, keeps them pinned, and returns their content identifier. */
-  add(bytes: Uint8Array): Promise<string>
+  add(bytes: Uint8Array, options?: PinningAddOptions): Promise<string>
   /** Stops holding the content. Not being pinned is not an error. */
   unpin(cid: string): Promise<void>
 }
@@ -140,8 +143,10 @@ export function createPinningClient(options: PinningClientOptions): PinningClien
   }
 
   const pinata: PinningClient = {
-    add: async (bytes) => {
-      const form = fileForm(bytes, { pinataOptions: JSON.stringify({ cidVersion: 1 }) })
+    add: async (bytes, options = {}) => {
+      const metadata: Record<string, string> =
+        options.name === undefined ? {} : { pinataMetadata: JSON.stringify({ name: options.name }) }
+      const form = fileForm(bytes, { pinataOptions: JSON.stringify({ cidVersion: 1 }), ...metadata })
       const response = await expectStatus(await send('POST', `${apiUrl}/pinning/pinFileToIPFS`, form), 'pinata add')
       const { IpfsHash } = (await response.json()) as { IpfsHash?: string }
       if (!IpfsHash) throw new BlobStoreError('pinata add answered without a content identifier')
