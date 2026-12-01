@@ -159,6 +159,7 @@ export const createDrizzleHarness = () => {
   const db = {
     select: (...args: unknown[]) => startQuery('select', args),
     selectDistinct: (...args: unknown[]) => startQuery('selectDistinct', args),
+    selectDistinctOn: (...args: unknown[]) => startQuery('selectDistinctOn', args),
     insert: (...args: unknown[]) => startQuery('insert', args),
     update: (...args: unknown[]) => startQuery('update', args),
     delete: (...args: unknown[]) => startQuery('delete', args),

@@ -1,4 +1,88 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { TokenInfo } from '../../types'
+import { hashBytes } from '../../image-store/hash'
+import { ipfsLogoResolver, keepGibLogos } from './logo-addresses'
+import { normalizeTokens as normalizeTokensForLogos } from './utils'
+
+const LOGO_ADDRESS_A = `0x${'a'.repeat(40)}`
+const LOGO_ADDRESS_B = `0x${'b'.repeat(40)}`
+const LOGO_SHA_A = hashBytes(Buffer.from('logo a'))
+const LOGO_SHA_B = hashBytes(Buffer.from('logo b'))
+const LOGO_CID_B = 'bafybeib'
+
+/** Link-mode rows: their logo is the stored uri, so the fixture needs no server configuration. */
+const logoLinkRows = [
+  {
+    chainId: 'eip155-369',
+    providedId: LOGO_ADDRESS_A,
+    decimals: 18,
+    symbol: 'AAA',
+    name: 'Token A',
+    tokenId: 'token-a',
+    imageHash: 'image-a',
+    ext: '.png',
+    mode: 'link',
+    uri: 'https://example.com/a.png',
+    providerKey: 'fixture',
+    listKey: 'main',
+  },
+] as unknown as TokenInfo[]
+
+/** The default body for `logoLinkRows`, written out so any change to the default output fails here. */
+const DEFAULT_LOGO_ENTRY = {
+  chainId: 369,
+  chainIdentifier: 'eip155-369',
+  address: LOGO_ADDRESS_A,
+  logoURI: '/image/direct/image-a.png',
+  name: 'Token A',
+  symbol: 'AAA',
+  decimals: 18,
+  sources: ['fixture/main'],
+}
+
+describe('normalizeTokens default logo output', () => {
+  it('is byte-identical to the fixture whether the logo resolver is omitted or keeps gib logos', () => {
+    const omitted = JSON.stringify(normalizeTokensForLogos(logoLinkRows, [], new Set()))
+    const explicit = JSON.stringify(normalizeTokensForLogos(logoLinkRows, [], new Set(), { resolveLogo: keepGibLogos }))
+
+    expect(omitted).toBe(JSON.stringify([DEFAULT_LOGO_ENTRY]))
+    expect(explicit).toBe(omitted)
+  })
+})
+
+describe('normalizeTokens with ipfs logo addresses', () => {
+  const mixedRows = [
+    ...logoLinkRows,
+    {
+      chainId: 'eip155-369',
+      providedId: LOGO_ADDRESS_B,
+      decimals: 18,
+      symbol: 'BBB',
+      name: 'Token B',
+      tokenId: 'token-b',
+      imageHash: 'image-b',
+      ext: '.png',
+      mode: 'link',
+      uri: 'https://example.com/b.png',
+      contentSha256: LOGO_SHA_B,
+      providerKey: 'fixture',
+      listKey: 'main',
+    },
+  ] as unknown as TokenInfo[]
+
+  it('gives ipfs:// to a token whose published copy exists and keeps the gib address for the rest', async () => {
+    const resolve = await ipfsLogoResolver(
+      mixedRows,
+      async (sha256s) => new Map(sha256s.includes(LOGO_SHA_B) ? [[LOGO_SHA_B, LOGO_CID_B]] : []),
+    )
+    const entries = normalizeTokensForLogos(mixedRows, [], new Set(), { resolveLogo: resolve })
+
+    expect(entries.map((entry) => [entry.address, entry.logoURI])).toEqual([
+      [LOGO_ADDRESS_A, '/image/direct/image-a.png'],
+      [LOGO_ADDRESS_B, `ipfs://${LOGO_CID_B}`],
+    ])
+  })
+})
 
 const mockGetTokensUnderListId = vi.fn()
 const mockGetTokensWithExtensions = vi.fn()
@@ -851,6 +935,40 @@ describe('buildListPayload', () => {
     minor: 2,
     patch: 3,
   }
+
+  it('prefers ipfs:// for a published raster when logoAddresses is ipfs, using the injected lookup', async () => {
+    const tokens = [
+      makeToken({
+        providedId: '0xaaa',
+        name: 'Published',
+        imageHash: 'hash-p',
+        ext: '.png',
+        contentSha256: LOGO_SHA_B,
+      }),
+      makeToken({
+        providedId: '0xbbb',
+        name: 'Unpublished',
+        imageHash: 'hash-u',
+        ext: '.png',
+        contentSha256: LOGO_SHA_A,
+      }),
+    ]
+    createMockQuery(tokens)
+    const lookupCid = vi.fn(async () => new Map([[LOGO_SHA_B, LOGO_CID_B]]))
+
+    const body = await buildListPayload(baseList, [], new Set(), { logoAddresses: 'ipfs', lookupCid })
+
+    expect(lookupCid).toHaveBeenCalledWith([LOGO_SHA_A, LOGO_SHA_B].sort())
+    expect(body.tokens.map((token) => token.logoURI)).toEqual([`ipfs://${LOGO_CID_B}`, '/image/direct/hash-u.png'])
+  })
+
+  it('keeps every gib logo when logoAddresses is ipfs but no lookup knows a published copy', async () => {
+    createMockQuery([makeToken({ providedId: '0xaaa', imageHash: 'hash-p', ext: '.png', contentSha256: LOGO_SHA_B })])
+
+    const body = await buildListPayload(baseList, [], new Set(), { logoAddresses: 'ipfs' })
+
+    expect(body.tokens[0].logoURI).toBe('/image/direct/hash-p.png')
+  })
 
   it('queries db and normalizes tokens into the list body', async () => {
     const tokens = [makeToken({ providedId: '0xaaa', name: 'TokenA', providerKey: 'px', listKey: 'ext' })]

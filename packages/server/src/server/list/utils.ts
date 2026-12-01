@@ -25,6 +25,23 @@ import {
 import _ from 'lodash'
 import { eq, asc } from 'drizzle-orm'
 import * as s from '../../db/schema'
+import {
+  defaultCidLookup,
+  ipfsLogoResolver,
+  keepGibLogos,
+  type CidLookup,
+  type LogoAddressMode,
+  type LogoResolver,
+  type LogoRow,
+} from './logo-addresses'
+
+/** Options for {@link buildListPayload}. Defaults serve the gib.show address for every logo. */
+export type ListPayloadOptions = {
+  /** `ipfs` prefers published copies; `gib` (the default) never rewrites a logo. */
+  logoAddresses?: LogoAddressMode
+  /** Digest-to-CID lookup, used only when `logoAddresses` is `ipfs`. */
+  lookupCid?: CidLookup
+}
 
 /**
  * Assemble a single provider list's response body.
@@ -54,6 +71,7 @@ export const buildListPayload = async (
   },
   filters: Filter<Network & Token>[] = [],
   extensions: Set<string>,
+  { logoAddresses = 'gib', lookupCid = defaultCidLookup }: ListPayloadOptions = {},
 ): Promise<TokenList> => {
   const hasBridge = extensions.has('bridgeInfo')
   const hasHeader = extensions.has('headerUri')
@@ -64,7 +82,9 @@ export const buildListPayload = async (
           .getTokensUnderListId()
           .where(eq(s.listToken.listId, list.listId))
           .orderBy(asc(s.listToken.listTokenOrderId))
-  const tkns = normalizeTokens(tokens as unknown as TokenInfo[], filters, extensions)
+  const resolveLogo =
+    logoAddresses === 'ipfs' ? await ipfsLogoResolver(tokens as unknown as LogoRow[], lookupCid) : keepGibLogos
+  const tkns = normalizeTokens(tokens as unknown as TokenInfo[], filters, extensions, { resolveLogo })
   return {
     name: list.name || '',
     logoURI: utils.directUri(list as any),
@@ -82,8 +102,14 @@ export const normalizeTokens = (
   tokens: TokenInfo[],
   filters: Filter<Network & Token>[] = [],
   extensions: Set<string> = new Set(),
-  options: { logoBaseUrl?: string } = {},
+  options: {
+    /** The base address logo addresses are built on. Defaults to the configured root address. */
+    logoBaseUrl?: string
+    /** Picks a token's logo address, or answers undefined for the gib.show address. Defaults to gib.show for all. */
+    resolveLogo?: LogoResolver
+  } = {},
 ): ServedTokenEntry[] => {
+  const resolveLogo = options.resolveLogo ?? keepGibLogos
   const over = _.overEvery(filters)
   const bridgeInfoExtension = extensions.has('bridgeInfo')
   const headerUriExtension = extensions.has('headerUri')
@@ -112,7 +138,7 @@ export const normalizeTokens = (
           // gone by the time a response leaves the server.
           chainIdentifier: toCAIP2(tkn.chainId),
           address: db.normalizeProvidedId(tkn.providedId) as viem.Hex,
-          logoURI: utils.directUri(tkn, options.logoBaseUrl),
+          logoURI: resolveLogo(tkn) ?? utils.directUri(tkn, options.logoBaseUrl),
         }
         if (!extensions.has('sansMetadata')) {
           const b = baseline as TokenEntry & { chainIdentifier: string }

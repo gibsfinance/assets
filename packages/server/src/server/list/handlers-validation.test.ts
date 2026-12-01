@@ -12,6 +12,43 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 import { RESPONSE_SHAPE_VERSION } from './response-cache'
 
+import { listCacheKey } from './handlers'
+
+describe('listCacheKey and logoAddresses', () => {
+  const extensions = new Set<string>()
+
+  it('keeps the existing key when logoAddresses is absent or gib, so default cache rows still match', () => {
+    const plain = listCacheKey({ providerKey: 'p', listKey: 'l', extensions })
+
+    expect(listCacheKey({ providerKey: 'p', listKey: 'l', extensions, logoAddresses: 'gib' })).toBe(plain)
+    expect(plain).toContain(':list:p:l:')
+    expect(plain).not.toContain('list-ipfs:')
+  })
+
+  it('gives ipfs a different key from the default for the same list, version, filters and extensions', () => {
+    const plain = listCacheKey({ providerKey: 'p', listKey: 'l', extensions })
+    const ipfs = listCacheKey({ providerKey: 'p', listKey: 'l', extensions, logoAddresses: 'ipfs' })
+
+    expect(ipfs).not.toBe(plain)
+    expect(ipfs).toContain('list-ipfs:p:l:')
+  })
+
+  it('keeps ipfs distinct for versioned lists too', () => {
+    const plain = listCacheKey({ providerKey: 'p', listKey: 'l', version: '1.0.0', extensions })
+    const ipfs = listCacheKey({ providerKey: 'p', listKey: 'l', version: '1.0.0', extensions, logoAddresses: 'ipfs' })
+
+    expect(ipfs).not.toBe(plain)
+  })
+
+  it('cannot be forged by a decimals value that spells the ipfs marker', () => {
+    const ipfs = listCacheKey({ providerKey: 'p', listKey: 'l', extensions, logoAddresses: 'ipfs', decimals: '18' })
+    const plainWithMarker = listCacheKey({ providerKey: 'p', listKey: 'l', extensions, decimals: 'x:ipfs' })
+
+    expect(plainWithMarker).not.toBe(ipfs)
+    expect(plainWithMarker).toContain(':list:p:l:')
+  })
+})
+
 vi.mock('../../db', async () => {
   // Real normalizeProvidedId (isAddress ? lower : preserve) — the merged handler
   // uses it to key its sources map, and stubbing it to undefined would throw.

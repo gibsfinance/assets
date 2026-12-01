@@ -21,6 +21,7 @@ import * as db from '../../db'
 import type * as viem from 'viem'
 import type { RequestHandler } from 'express'
 import * as utils from './utils'
+import { parseLogoAddresses, type LogoAddressMode } from './logo-addresses'
 import {
   COMPACT_FIELDS,
   parseCompactFields,
@@ -131,6 +132,7 @@ export const listCacheKey = ({
   providerKey,
   listKey,
   version,
+  logoAddresses = 'gib',
   extensions,
   chainId,
   decimals,
@@ -138,12 +140,15 @@ export const listCacheKey = ({
   providerKey: string
   listKey?: string
   version?: string
+  /** `ipfs` serves a different body from the default, so it gets its own key prefix. */
+  logoAddresses?: LogoAddressMode
   extensions: Set<string>
   chainId?: unknown
   decimals?: unknown
 }) => {
+  const prefix = logoAddresses === 'ipfs' ? 'list-ipfs' : 'list'
   return namespacedCacheKey(
-    `list:${providerKey}:${listKey ?? ''}:${version ?? ''}:${stableKeyFragment(extensions)}:${stableKeyFragment(chainId)}:${stableKeyFragment(decimals)}`,
+    `${prefix}:${providerKey}:${listKey ?? ''}:${version ?? ''}:${stableKeyFragment(extensions)}:${stableKeyFragment(chainId)}:${stableKeyFragment(decimals)}`,
   )
 }
 
@@ -501,6 +506,8 @@ export const versioned: RequestHandler = async (req, res) => {
   const refreshAuthorized = authorizedRefresh(req)
   const extensions = utils.parseExtensions(req.query.extensions)
   const filters = utils.tokenFilters(req.query)
+  // An unknown logoAddresses value is refused before the cache is read, so a bad request never hits a cached body.
+  const logoAddresses = parseLogoAddresses(req.query.logoAddresses)
   // Resolving the version and assembling its tokens is the request's real cost, so both
   // run only inside build — a cache hit never reaches them. The version-not-found 404
   // therefore surfaces as a throw from build, which nextOnError turns into next(error).
@@ -513,13 +520,14 @@ export const versioned: RequestHandler = async (req, res) => {
     if (!match) {
       throw createError.NotFound('versioned list missing')
     }
-    return JSON.stringify(await utils.buildListPayload(match, filters, extensions))
+    return JSON.stringify(await utils.buildListPayload(match, filters, extensions, { logoAddresses }))
   }
   await serveCachedJson(res, {
     cacheKey: listCacheKey({
       providerKey: req.params.providerKey,
       listKey: req.params.listKey,
       version: req.params.version,
+      logoAddresses,
       extensions,
       chainId: req.query.chainId,
       decimals: req.query.decimals,
@@ -596,6 +604,8 @@ export const providerKeyed: RequestHandler = async (req, res) => {
   }
   const extensions = utils.parseExtensions(req.query.extensions)
   const filters = utils.tokenFilters(req.query)
+  // An unknown logoAddresses value is refused before the cache is read, so a bad request never hits a cached body.
+  const logoAddresses = parseLogoAddresses(req.query.logoAddresses)
   // Resolving the list and assembling its tokens is the request's real cost, so both run
   // only inside build; a cache hit never reaches them. The list-not-found 404 surfaces as
   // a throw, which nextOnError forwards.
@@ -605,12 +615,13 @@ export const providerKeyed: RequestHandler = async (req, res) => {
     if (!list) {
       throw createError.NotFound(JSON.stringify({ providerKey, listKey }))
     }
-    return JSON.stringify(await utils.buildListPayload(list, filters, extensions))
+    return JSON.stringify(await utils.buildListPayload(list, filters, extensions, { logoAddresses }))
   }
   await serveCachedJson(res, {
     cacheKey: listCacheKey({
       providerKey,
       listKey,
+      logoAddresses,
       extensions,
       chainId: req.query.chainId,
       decimals: req.query.decimals,

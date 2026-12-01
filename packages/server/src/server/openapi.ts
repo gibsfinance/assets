@@ -177,6 +177,14 @@ const EXTENSIONS_PARAM = {
   schema: { type: 'string' as const, examples: ['bridgeInfo', 'headerUri', 'bridgeInfo,headerUri'] },
 }
 
+const LOGO_ADDRESSES_QUERY_PARAM = {
+  name: 'logoAddresses',
+  in: 'query' as const,
+  description:
+    'Where each logo address points. `gib` (default) keeps every gib.show address. `ipfs` gives `ipfs://<cid>` for a token whose winning image has a published IPFS copy; every other token keeps its gib.show address. Until publishing is wired in, `ipfs` returns the same logos as `gib`.',
+  schema: { type: 'string' as const, enum: ['gib', 'ipfs'], default: 'gib' },
+}
+
 const CHAIN_ID_QUERY_PARAM = {
   name: 'chainId',
   in: 'query' as const,
@@ -701,7 +709,14 @@ export const openapi = {
         summary: 'A specific provider token list',
         description: 'Omitting the listKey segment (/list/{providerKey}) returns the provider default list.',
         'x-example': '/list/pulsex/extended?chainId=eip155-369',
-        parameters: [PROVIDER_KEY_PARAM, LIST_KEY_PARAM, CHAIN_ID_QUERY_PARAM, DECIMALS_QUERY_PARAM, EXTENSIONS_PARAM],
+        parameters: [
+          PROVIDER_KEY_PARAM,
+          LIST_KEY_PARAM,
+          CHAIN_ID_QUERY_PARAM,
+          DECIMALS_QUERY_PARAM,
+          EXTENSIONS_PARAM,
+          LOGO_ADDRESSES_QUERY_PARAM,
+        ],
         responses: TOKEN_LIST_RESPONSE,
       },
     },
@@ -723,6 +738,7 @@ export const openapi = {
           CHAIN_ID_QUERY_PARAM,
           DECIMALS_QUERY_PARAM,
           EXTENSIONS_PARAM,
+          LOGO_ADDRESSES_QUERY_PARAM,
         ],
         responses: TOKEN_LIST_RESPONSE,
       },
