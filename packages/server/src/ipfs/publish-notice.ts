@@ -12,6 +12,7 @@ import type { PinningClient } from '../image-store/ipfs'
 import type { BlobStore } from '../image-store/types'
 import { buildIpfsNotice } from '../server/image/ipfs-notice'
 import type { Pacer } from './pacer'
+import { sanitizePinName } from './pin-name'
 import type { PublishFailure } from './publish-lists'
 import type { PublishDatabase, PublishedObjectRow } from './publish-repository'
 import { IMAGE_KIND, NOTICE_CONTENT_TYPE, NOTICE_KIND } from './published-kinds'
@@ -132,7 +133,7 @@ const pinNotice = async (
   options: Pick<PublishNoticeOptions, 'pinning' | 'store' | 'pacer' | 'repository' | 'now'>,
 ): Promise<string> => {
   await options.pacer.turn()
-  const cid = await options.pinning.add(bytes, { name: `gib notice ${sha256.slice(0, 12)}.txt` })
+  const cid = await options.pinning.add(bytes, { name: sanitizePinName(`gib notice ${sha256.slice(0, 12)}.txt`) })
   await options.store.put(bytes)
   await options.repository.recordPublishedObject({
     cid,

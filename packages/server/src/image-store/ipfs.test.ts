@@ -5,7 +5,9 @@ import { createFakeIpfs, type FakeIpfsOptions } from './__testing__/fake-ipfs'
 import { createMemoryCidIndex } from './__testing__/memory-cid-index'
 import { ImageStoreConfigurationError } from './configuration-error'
 import { hashBytes } from './hash'
+import { rawCidFromSha256 } from '../ipfs/cid'
 import { BlobStoreError } from './http'
+import { assertPinataAnswerIsFile, SINGLE_BLOCK_BYTES } from './ipfs'
 import {
   createIpfsBlobStore,
   createPinningClient,
@@ -46,6 +48,10 @@ for (const flavor of ['kubo', 'pinata'] as const) {
   })
 }
 
+/** The identifier a service answers with: Pinata gives a one-block file its raw identifier. */
+const answeredCid = (flavor: PinningFlavor | 'kubo' | 'pinata', kuboStyle: string, bytes: Buffer): string =>
+  flavor === 'pinata' && bytes.length <= SINGLE_BLOCK_BYTES ? rawCidFromSha256(hashBytes(bytes)) : kuboStyle
+
 describe('IPFS writes', () => {
   it.each(['kubo', 'pinata'] as const)(
     'adds bytes through the %s API and records the CID the service returned',
@@ -55,14 +61,14 @@ describe('IPFS writes', () => {
 
       const { sha256 } = await store.put(bytes)
 
-      expect(service.pins.get(service.cidOf(bytes))).toEqual(bytes)
+      expect(service.pins.get(answeredCid(flavor, service.cidOf(bytes), bytes))).toEqual(bytes)
       expect(index.records.get(sha256)).toEqual({
         sha256,
-        cid: service.cidOf(bytes),
+        cid: answeredCid(flavor, service.cidOf(bytes), bytes),
         byteSize: bytes.length,
         modifiedAtMs: clock.now(),
       })
-      expect(service.cidOf(bytes)).not.toBe(sha256)
+      expect(answeredCid(flavor, service.cidOf(bytes), bytes)).not.toBe(sha256)
     },
   )
 
@@ -278,5 +284,40 @@ describe('IPFS providers', () => {
     })
     expect(IPFS_PROVIDERS.pinata.flavor).toBe('pinata')
     expect(IPFS_PROVIDERS.kubo.defaultApiUrl).toBeNull()
+  })
+})
+
+describe('the answer to a Pinata add', () => {
+  const small = Buffer.from('a file of one block')
+  const rawCid = rawCidFromSha256(hashBytes(small))
+
+  it('accepts the raw identifier of a file of one block', () => {
+    expect(() => assertPinataAnswerIsFile(small, rawCid)).not.toThrow()
+  })
+
+  it('refuses a one-block file answered with another identifier, naming both, and records nothing', () => {
+    expect(() => assertPinataAnswerIsFile(small, 'bafybeidirectoryexample')).toThrow(
+      /pinata answered bafybeidirectoryexample for a file whose content identifier is .*nothing was recorded/,
+    )
+  })
+
+  it('accepts any identifier for a file larger than one block, which is chunked', () => {
+    const large = Buffer.alloc(SINGLE_BLOCK_BYTES + 1, 7)
+    expect(() => assertPinataAnswerIsFile(large, 'bafybeichunkedexample')).not.toThrow()
+  })
+
+  it('refuses a name with a slash, which Pinata wraps in a folder, and says so', async () => {
+    const service = createFakeIpfs({ kuboApi: KUBO, pinataApi: PINATA })
+    const client = createPinningClient({
+      flavor: 'pinata',
+      apiUrl: PINATA,
+      token: 'token',
+      fetch: service.fetch,
+      sleep: noSleep,
+      retries: 0,
+    } as never)
+    await expect(client.add(Buffer.from('named with a slash'), { name: 'gib list pulsex/extended' })).rejects.toThrow(
+      /was not pinned as itself/,
+    )
   })
 })

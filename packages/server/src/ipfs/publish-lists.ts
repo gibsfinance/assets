@@ -21,6 +21,7 @@ import type { BlobStore } from '../image-store/types'
 import type { SnapshotList, SnapshotTokenRow } from '../server/list/ipfs-snapshot'
 import { buildIpfsListSnapshot } from '../server/list/ipfs-snapshot'
 import type { Pacer } from './pacer'
+import { sanitizePinName } from './pin-name'
 
 /** How many pinned snapshots each list keeps. The newest are kept. */
 export const RETAINED_LIST_SNAPSHOTS = 3
@@ -108,7 +109,8 @@ type ListOutcome =
   | { kind: 'failed'; failure: PublishFailure }
 
 /** The name a pin carries on the provider's dashboard. */
-export const snapshotPinName = (target: string, sha256: string): string => `gib list ${target} ${sha256.slice(0, 12)}`
+export const snapshotPinName = (target: string, sha256: string): string =>
+  sanitizePinName(`gib list ${target} ${sha256.slice(0, 12)}`)
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 

@@ -20,6 +20,7 @@ import { mapWithConcurrency, type PublishFailure } from './publish-lists'
 import type { PublishDatabase } from './publish-repository'
 import { publishNotice, type NoticeSummary } from './publish-notice'
 import { IMAGE_KIND } from './published-kinds'
+import { sanitizePinName } from './pin-name'
 
 /** Eligible images read per page. Only metadata is paged; the bytes are read one image at a time. */
 export const IMAGE_PAGE_SIZE = 500
@@ -93,7 +94,9 @@ const publishOneImage = async (
       return failure(image, 'the stored bytes do not match their digest, so nothing was pinned')
     if (dryRun) return { kind: 'published' }
     await pacer.turn()
-    const cid = await pinning.add(bytes, { name: `gib image ${image.sha256.slice(0, 12)}${image.ext}` })
+    const cid = await pinning.add(bytes, {
+      name: sanitizePinName(`gib image ${image.sha256.slice(0, 12)}${image.ext}`),
+    })
     await repository.recordPublishedObject({
       cid,
       sha256: image.sha256,

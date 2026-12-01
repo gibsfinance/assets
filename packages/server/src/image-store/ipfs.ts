@@ -20,6 +20,7 @@
 import { ImageStoreConfigurationError } from './configuration-error'
 import type { BlobCidIndex } from './cid-index'
 import { hashBytes, assertSha256Hex } from './hash'
+import { rawCidFromSha256 } from '../ipfs/cid'
 import {
   BlobStoreError,
   expectStatus,
@@ -71,6 +72,25 @@ export const IPFS_PROVIDER_NAMES = Object.keys(IPFS_PROVIDERS) as IpfsProviderNa
 export const IPFS_CHUNK_SIZE = 1_048_576
 
 /** What a caller may say about bytes it adds. `name` labels the pin where the provider shows names. */
+/** Files up to this size are one raw block, so Pinata's content identifier for them is known in advance. */
+export const SINGLE_BLOCK_BYTES = 262_144
+
+/**
+ * Checks that Pinata pinned the file itself. Pinata wrapped a file in a directory when its name held a
+ * `/`, and then the answer is the directory's identifier, not the file's. A file of one block must have
+ * exactly the raw identifier of its digest. Larger files are chunked, so their answer is accepted as is.
+ *
+ * @throws BlobStoreError naming both identifiers, when a one-block file came back under another.
+ */
+export function assertPinataAnswerIsFile(bytes: Uint8Array, answered: string): void {
+  if (bytes.byteLength > SINGLE_BLOCK_BYTES) return
+  const expected = rawCidFromSha256(hashBytes(bytes))
+  if (answered === expected) return
+  throw new BlobStoreError(
+    `pinata answered ${answered} for a file whose content identifier is ${expected}; the file was not pinned as itself, so nothing was recorded`,
+  )
+}
+
 export type PinningAddOptions = { name?: string }
 
 /** Adds bytes to IPFS and removes them again. */
@@ -150,6 +170,7 @@ export function createPinningClient(options: PinningClientOptions): PinningClien
       const response = await expectStatus(await send('POST', `${apiUrl}/pinning/pinFileToIPFS`, form), 'pinata add')
       const { IpfsHash } = (await response.json()) as { IpfsHash?: string }
       if (!IpfsHash) throw new BlobStoreError('pinata add answered without a content identifier')
+      assertPinataAnswerIsFile(bytes, IpfsHash)
       return IpfsHash
     },
     unpin: async (cid) => {
