@@ -123,3 +123,18 @@ describe('createListIpfsIndexHandler', () => {
     expect(thrown).toMatchObject({ status: 404 })
   })
 })
+
+describe('buildListIpfsIndex notice', () => {
+  const snapshot = { cid: 'cid-only', sha256: 'a'.repeat(64), publishedAtMs: 1, unpinnedAtMs: null }
+
+  it('names no notice when none is given', () => {
+    expect(buildListIpfsIndex([snapshot], 'https://gib.show')?.notice).toBeNull()
+  })
+
+  it('names the pinned notice as an ipfs address', () => {
+    expect(buildListIpfsIndex([snapshot], 'https://gib.show', { cid: 'cid-notice' })?.notice).toEqual({
+      cid: 'cid-notice',
+      uri: 'ipfs://cid-notice',
+    })
+  })
+})
