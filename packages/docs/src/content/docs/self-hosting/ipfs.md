@@ -78,9 +78,23 @@ Pinata's paid plan allows 250 requests a minute. The default of 120 leaves room 
 
 Each list keeps its newest three pinned snapshots. An older snapshot is unpinned, and its row stays for history, with the time it was unpinned. A CID that a kept snapshot still names is never unpinned, because identical bytes can belong to two lists. The bytes of every snapshot stay in this server's image store, so `/ipfs/<cid>` can still answer for an unpinned CID that was published by this server. Public gateways may stop serving content that is no longer pinned.
 
-## Not published yet
+## Images and the notice
 
-Vector images, raster images and the notice file are not published to IPFS yet. Those are planned for a later release. Until then, a list's logo addresses keep pointing at this server.
+Stored raster logos (PNG, JPEG, GIF, WebP and AVIF) are published to IPFS too. Vector images are never published. Each image is pinned as its own file, and `/ipfs/<cid>` sends it with the media type it was stored under.
+
+Run the commands from `packages/server` with `yarn workspace server run start:ipfs <command>`. Each one is a dry run unless you add `--no-dry-run`, and each prints a JSON summary.
+
+- `publish-images [--no-dry-run] [--limit <n>]` pins the images that are not on IPFS yet. A run that stops halfway continues where it left off. `--limit` caps the uploads in one run, which is useful for a first trial.
+- `unpin-orphans [--no-dry-run]` unpins published images that no stored image uses any more. A row is forgotten only after its unpin succeeds.
+
+Each `publish-images` run also publishes a NOTICE file. It lists each source of the published logos, with its licence, licence text, copyright line and artwork repository. Only the newest notice stays pinned. The list IPFS index names it as `notice: { cid, uri }`, or `null` when none is pinned.
+
+## Preferring IPFS addresses for logos
+
+`/list/:providerKey/:listKey` and `/list/:providerKey/:listKey/:version` take `logoAddresses`:
+
+- `gib` (default) gives every logo its gib.show address.
+- `ipfs` gives `ipfs://<cid>` for a token whose winning image has a published copy. Any other token keeps its gib.show address, so the option never removes a logo.
 
 ## Environments that share one Pinata account
 
