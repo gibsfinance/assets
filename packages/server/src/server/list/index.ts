@@ -1,6 +1,9 @@
 import { Router } from 'express'
 import * as handlers from './handlers'
 import { nextOnError } from '../utils'
+import { createListIpfsIndexHandler } from './ipfs-index'
+import { createPublishRepository } from '../../ipfs/publish-repository'
+import { readIpfsSettings } from '../../ipfs/settings'
 
 export const router = Router() as Router
 
@@ -13,6 +16,18 @@ router.get('/tokens/:chainId', nextOnError(handlers.tokensByChain))
 // keyed `user-${slugify(submittedBy)}` (server/submissions.ts), so the one path that
 // accepts a name from outside cannot produce an unprefixed one.
 router.get('/search', nextOnError(handlers.search))
+// The newest pinned IPFS snapshot of a list. Ahead of the versioned route below, which would read `ipfs` as a version.
+const publishedRepository = createPublishRepository()
+router.get(
+  '/:providerKey/:listKey/ipfs',
+  nextOnError(
+    createListIpfsIndexHandler({
+      currentList: publishedRepository.currentList,
+      snapshotsOfList: publishedRepository.snapshotsOfList,
+      publicBaseUrl: readIpfsSettings(process.env).publicBaseUrl,
+    }),
+  ),
+)
 router.get('/:providerKey/:listKey/:version', nextOnError(handlers.versioned))
 router.get('/:providerKey{/:listKey}', nextOnError(handlers.providerKeyed))
 router.get('/', nextOnError(handlers.all))

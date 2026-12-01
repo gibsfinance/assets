@@ -165,6 +165,6 @@ describe('openapi covers the routes the server actually registers', () => {
     // public surface changed.
     const operations = [...documented.values()].reduce((total, methods) => total + methods.size, 0)
     // 32: the sprite stylesheet at /sprite/{providerKey}/{listKey}/sheet.css is the one added here.
-    expect(operations).toBe(32)
+    expect(operations).toBe(34)
   })
 })

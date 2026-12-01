@@ -648,6 +648,44 @@ export const openapi = {
         },
       },
     },
+    '/ipfs/{cid}': {
+      get: {
+        tags: ['Token Endpoints'],
+        summary: 'Content published to IPFS by this server',
+        description:
+          'Serves bytes this server pinned to IPFS (a token list snapshot). Only content this server published is served; any other content identifier is a 404. The bytes never change for a given identifier, so the response may be kept for a year.',
+        'x-example': '/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
+        parameters: [
+          {
+            name: 'cid',
+            in: 'path',
+            required: true,
+            description: 'An IPFS content identifier (CIDv1 in base32, or CIDv0).',
+            schema: { type: 'string' },
+          },
+        ],
+        responses: {
+          '200': { description: 'The published bytes. A list snapshot is application/json.' },
+          '400': { description: 'The value is not an IPFS content identifier.' },
+          '404': { description: 'This server has not published that content identifier.' },
+          '500': { description: 'The stored bytes do not match their digest.' },
+        },
+      },
+    },
+    '/list/{providerKey}/{listKey}/ipfs': {
+      get: {
+        tags: ['Token Endpoints'],
+        summary: 'Where a token list can be read on IPFS',
+        description:
+          'Names the newest pinned IPFS snapshot of a list, its ipfs:// address, public gateway addresses, and the older snapshots still pinned. A list that was never published to IPFS is a 404.',
+        'x-example': '/list/pulsex/extended/ipfs',
+        parameters: [PROVIDER_KEY_PARAM, LIST_KEY_PARAM],
+        responses: {
+          '200': { description: 'The IPFS index of the list.' },
+          '404': { description: 'The list is not served, or has no pinned IPFS snapshot.' },
+        },
+      },
+    },
     '/list/{providerKey}': {
       get: {
         tags: ['Token Endpoints'],
