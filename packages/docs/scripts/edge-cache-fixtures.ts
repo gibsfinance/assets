@@ -29,7 +29,7 @@ export const CONTENT_RULE_ANSWER = {
   version: '3',
   action: 'set_cache_settings',
   expression:
-    '(http.request.uri.path wildcard r"/image/*") or (http.request.uri.path wildcard r"/list/*") or (http.request.uri.path wildcard r"/token/*") or (http.request.uri.path wildcard r"/sprite/*") or (http.request.uri.path wildcard r"/stats") or (http.request.uri.path wildcard r"/networks")',
+    '(http.request.uri.path wildcard r"/image/*") or (http.request.uri.path wildcard r"/list/*") or (http.request.uri.path wildcard r"/token/*") or (http.request.uri.path wildcard r"/sprite/*") or (http.request.uri.path wildcard r"/ipfs/*") or (http.request.uri.path wildcard r"/stats") or (http.request.uri.path wildcard r"/networks")',
   description: 'content',
   last_updated: '2026-11-01T00:00:00.000000Z',
   ref: 'fixture-ref-content',
