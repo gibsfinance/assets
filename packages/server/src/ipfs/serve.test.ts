@@ -109,3 +109,33 @@ describe('GET /ipfs/:cid', () => {
     expect(recorded.headers['content-type']).toBe('application/octet-stream')
   })
 })
+
+describe('the media type of a published object', () => {
+  const sha256 = hashBytes(BYTES)
+
+  it('sends a recorded media type ahead of the kind', async () => {
+    const recorded = await run({
+      findPublishedObject: async () => ({ sha256, kind: 'image', contentType: 'image/png' }),
+      store: { get: async () => BYTES },
+    })
+    expect(recorded.headers['content-type']).toBe('image/png')
+  })
+
+  it('answers 404 for a recorded vector type, without reading the store', async () => {
+    const get = vi.fn(async () => BYTES)
+    const recorded = await run({
+      findPublishedObject: async () => ({ sha256, kind: 'image', contentType: 'image/svg+xml' }),
+      store: { get },
+    })
+    expect(recorded.status).toBe(404)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('sends the notice as plain text', async () => {
+    const recorded = await run({
+      findPublishedObject: async () => ({ sha256, kind: 'notice', contentType: null }),
+      store: { get: async () => BYTES },
+    })
+    expect(recorded.headers['content-type']).toBe('text/plain; charset=utf-8')
+  })
+})

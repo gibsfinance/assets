@@ -6,3 +6,9 @@
 
 /** The `kind` a token list snapshot carries in `ipfs_published`. */
 export const LIST_SNAPSHOT_KIND = 'list-snapshot'
+
+/** The `kind` a published token logo carries. Only rasters are published (`ipfs-publishable.ts`). */
+export const IMAGE_KIND = 'image'
+
+/** The `kind` the NOTICE file carries. At most one notice is pinned at a time. */
+export const NOTICE_KIND = 'notice'

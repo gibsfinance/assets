@@ -154,6 +154,9 @@ export function createPinningClient(options: PinningClientOptions): PinningClien
     },
     unpin: async (cid) => {
       const response = await send('DELETE', `${apiUrl}/pinning/unpin/${encodeURIComponent(cid)}`)
+      // A key without the unpin right is refused. Staging and production share one Pinata account and
+      // identical files share one pin, so an unpin from a key without the right must fail, not succeed.
+      if (response.status === 403) throw new BlobStoreError(`pinata unpin refused for ${cid}: this key may not unpin`)
       await expectStatus(response, 'pinata unpin', [200, 404])
     },
   }

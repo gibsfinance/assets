@@ -7,6 +7,10 @@
  * returns other bytes is an error, not an answer. Every answer carries the image security headers,
  * because the bytes are untrusted text that a browser must not run as a page.
  *
+ * The media type is the one recorded when the object was published, or the one its kind implies.
+ * A vector type is refused with a 404 even if a row names one: vector images are never published, and
+ * an SVG served from this origin is a script risk.
+ *
  * Only the block form is not offered. A CID from `pinFileToIPFS` is a UnixFS wrapper, not the raw
  * block, so the `Accept: application/vnd.ipld.raw` header is ignored.
  */
@@ -17,6 +21,7 @@ import type { BlobStore } from '../image-store/types'
 import { log } from '../logger'
 import { setImageSecurityHeaders } from '../server/image/headers'
 import type { PublishedObject } from './publish-repository'
+import { LIST_SNAPSHOT_KIND, NOTICE_KIND } from './published-kinds'
 
 /** A published CID never changes what it names, so browsers and edge caches may keep it for a year. */
 export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable'
@@ -24,11 +29,21 @@ export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable'
 const FALLBACK_CONTENT_TYPE = 'application/octet-stream'
 
 const CONTENT_TYPE_BY_KIND: Readonly<Record<string, string>> = {
-  'list-snapshot': 'application/json; charset=utf-8',
+  [LIST_SNAPSHOT_KIND]: 'application/json; charset=utf-8',
+  [NOTICE_KIND]: 'text/plain; charset=utf-8',
 }
 
-/** The type a published object is sent as. Unknown kinds are sent as opaque bytes. */
-export const contentTypeFor = (kind: string): string => CONTENT_TYPE_BY_KIND[kind] ?? FALLBACK_CONTENT_TYPE
+/** Media types that are vector images, which this route never sends. */
+const isVectorContentType = (contentType: string): boolean => contentType.toLowerCase().startsWith('image/svg')
+
+/**
+ * The type a published object is sent as. A recorded type wins; otherwise its kind decides, and an
+ * unknown kind is sent as opaque bytes.
+ *
+ * @param published The stored row's kind and recorded media type.
+ */
+export const contentTypeFor = (published: Pick<PublishedObject, 'kind' | 'contentType'>): string =>
+  published.contentType ?? CONTENT_TYPE_BY_KIND[published.kind] ?? FALLBACK_CONTENT_TYPE
 
 /** Options for {@link createIpfsObjectHandler}. */
 export type IpfsObjectRouteOptions = {
@@ -57,7 +72,7 @@ export function createIpfsObjectHandler(options: IpfsObjectRouteOptions): Reques
       return
     }
     const published = await options.findPublishedObject(cid)
-    if (published === null) {
+    if (published === null || isVectorContentType(contentTypeFor(published))) {
       answerJson(response, 404, { error: 'this server has not published that content identifier' })
       return
     }
@@ -75,7 +90,7 @@ export function createIpfsObjectHandler(options: IpfsObjectRouteOptions): Reques
     response
       .status(200)
       .set({
-        'content-type': contentTypeFor(published.kind),
+        'content-type': contentTypeFor(published),
         'cache-control': IMMUTABLE_CACHE_CONTROL,
         etag: `"${cid}"`,
       })

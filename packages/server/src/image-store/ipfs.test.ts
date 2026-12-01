@@ -249,6 +249,15 @@ describe('IPFS deletes', () => {
     expect(index.records.size).toBe(0)
   })
 
+  it('refuses a pinata 403 on unpin with a message that names the missing right, and keeps the record', async () => {
+    const { service, index, store } = build({ flavor: 'pinata', retries: 0 })
+    const { sha256 } = await store.put(Buffer.from('shared pin'))
+    service.failNext(403, 1, 'forbidden')
+
+    await expect(store.delete(sha256)).rejects.toThrow(/this key may not unpin/)
+    expect(index.records.size).toBe(1)
+  })
+
   it('keeps the record when unpinning fails, so the delete can be tried again', async () => {
     const { service, index, store } = build({ retries: 0 })
     const { sha256 } = await store.put(Buffer.from('stubborn'))
