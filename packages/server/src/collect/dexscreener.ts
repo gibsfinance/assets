@@ -1,6 +1,3 @@
-import * as fs from 'fs'
-import * as path from 'path'
-import * as cheerio from 'cheerio'
 import { failureLog, limitBy, responseToBuffer } from '@gibs/utils'
 import {
   chainIdToChain,
@@ -8,7 +5,6 @@ import {
   dexscreenerApi,
   type IInfo,
   type IToken,
-  nameToKey,
   type TokenPairsResponse,
 } from '@gibs/dexscreener'
 import { Collector } from '@gibs/dexscreener/collector'
@@ -20,13 +16,16 @@ import * as utils from '../utils'
 import type { Network } from '../db/schema-types'
 import { terminalCounterTypes, terminalLogTypes, type TerminalRowProxy, terminalRowTypes } from '../log/types'
 import { BaseCollector, type DiscoveryManifest } from './base-collector'
+import {
+  DEXSCREENER_CHAIN_ICON_RECHECK_MS,
+  dexscreenerChainIconCacheKey,
+  dexscreenerChainIconUrl,
+  readChainIcon,
+} from './dexscreener-chain-icons'
 
 const providerKey = 'dexscreener'
 
-type ChainInfo = {
-  name: string
-  url: string
-}
+type ChainEntry = NonNullable<ReturnType<typeof chainIdToChain.get>>
 
 class TerminalLinkedCollector extends Collector {
   protected infoCheck = new Set<string>()
@@ -73,22 +72,13 @@ class TerminalLinkedCollector extends Collector {
   }
 }
 
-const parseSidebarChainInfo = () => {
-  const file = path.join(process.cwd(), 'src', 'harvested', 'dexscreener', 'chain-sidebar.html')
-  const html = fs.readFileSync(file, 'utf8')
-  const $ = cheerio.load(html)
-  const chainInfo = new Map<string, ChainInfo>()
-  $('.ds-nav-link').each((i, el) => {
-    const img = $('img', el)
-    const chainName = img.attr('alt')
-    const chainImage = img.attr('src')
-    if (chainName && chainImage) {
-      const key = nameToKey(chainName)
-      chainInfo.set(key, { name: chainName, url: chainImage })
-    }
+/** Records that a chain's icon was checked, so later passes skip it until the recheck window ends. */
+const recordChainIconCheck = (chainKey: string) =>
+  db.insertCacheRequest({
+    key: dexscreenerChainIconCacheKey(chainKey),
+    value: 'checked',
+    expiresAt: new Date(Date.now() + DEXSCREENER_CHAIN_ICON_RECHECK_MS).toISOString(),
   })
-  return chainInfo
-}
 
 class DexscreenerCollector extends BaseCollector {
   readonly key = 'dexscreener'
@@ -146,10 +136,6 @@ class DexscreenerCollector extends BaseCollector {
       topBoosted.forEach((boost) => {
         allChainIds.add(boost.chainId)
       })
-      const parsedChainInfo = parseSidebarChainInfo()
-      ;[...parsedChainInfo.keys()].forEach((key) => {
-        allChainIds.add(key)
-      })
       const chainBlacklist = new Set<string>()
       for (const chainId of allChainIds.values()) {
         const chain = chainIdToChain.get(chainId)
@@ -160,46 +146,67 @@ class DexscreenerCollector extends BaseCollector {
       }
       row.createCounter('blacklisted', true)
       row.increment('blacklisted', chainBlacklist)
-      await limitBy<[string, ChainInfo]>('dexscreener', 32).map([...parsedChainInfo.entries()], async ([key, info]) => {
-        if (signal.aborted) return
-        const chain = chainIdToChain.get(key)
-        if (!chain) {
-          return
-        }
-        const url = new URL(info.url)
-        const image = await fetch(url, { signal }).then(responseToBuffer)
-        try {
-          await db.transaction(async (tx) => {
+      const placeholderChainKeys = new Set<string>()
+      await limitBy<[string, ChainEntry]>('dexscreener', 32).map(
+        [...chainIdToChain.entries()],
+        async ([key, chain]) => {
+          if (signal.aborted) return
+          // Checked within the recheck window: skip before any request. A placeholder or a stored icon
+          // writes this entry; a network error or a non-2xx answer does not, so the next pass retries it.
+          if (await db.getCachedRequest(dexscreenerChainIconCacheKey(key))) return
+          const url = new URL(dexscreenerChainIconUrl(key))
+          const download = await fetch(url, { signal })
+            .then(responseToBuffer)
+            .catch((error: unknown) => {
+              failureLog('Failed to fetch icon for %o: %o', key, error)
+              return null
+            })
+          if (!download) return
+          const reading = await readChainIcon(download)
+          if (reading.kind === 'unusable') {
+            failureLog('Icon for %o is not a usable image', key)
+            return
+          }
+          if (reading.kind === 'placeholder') {
+            placeholderChainKeys.add(key)
+            await recordChainIconCheck(key)
+            return
+          }
+          try {
             // Non-Ethereum-Virtual-Machine chains carry a namespaced CAIP-2 id
             // (solana-501, ton-607); EVM chains fall back to their numeric id,
             // which insertNetworkFromChainId normalizes to eip155-<id>.
-            const network = await db.insertNetworkFromChainId(chain.caip2 ?? chain.id, chain.type, tx)
-            await db.fetchImageAndStoreForNetwork(
-              {
-                network,
-                uri: image ?? url.href,
-                originalUri: url.href,
-                // The collector's key, not its row id. Every other caller passes the
-                // key, and it is now what decides whether this icon outranks the one
-                // already in place — a provider id matches no entry in `collectables`,
-                // so it would sort last and never win a chain another collector had
-                // already claimed.
-                providerKey,
-                signal,
-              },
-              tx,
-            )
-          })
-        } catch (error) {
-          // insertNetworkFromChainId rejects a chain whose bare numeric id is actually a
-          // non-Ethereum-Virtual-Machine chain mis-numbered as eip155 (isFakedEvmReference)
-          // — chainIdToChain carries Tron this way (viem's `tron` chain, id 728126428, no
-          // caip2 override), and DexScreener's own sidebar lists Tron, so this fires on
-          // every run without this guard. Skip the one chain's icon rather than aborting
-          // the whole `.map()` batch — every other chain still gets stored.
-          failureLog('Failed to store network for %o: %o', key, error)
-        }
-      })
+            const stored = await db.transaction(async (tx) => {
+              const network = await db.insertNetworkFromChainId(chain.caip2 ?? chain.id, chain.type, tx)
+              return db.fetchImageAndStoreForNetwork(
+                {
+                  network,
+                  uri: reading.image,
+                  originalUri: url.href,
+                  // The collector's key, not its row id. Every other caller passes the
+                  // key, and it is now what decides whether this icon outranks the one
+                  // already in place — a provider id matches no entry in `collectables`,
+                  // so it would sort last and never win a chain another collector had
+                  // already claimed.
+                  providerKey,
+                  signal,
+                },
+                tx,
+              )
+            })
+            if (stored) await recordChainIconCheck(key)
+          } catch (error) {
+            // insertNetworkFromChainId rejects a chain whose bare numeric id is actually a
+            // non-Ethereum-Virtual-Machine chain mis-numbered as eip155 (isFakedEvmReference)
+            // — chainIdToChain carries Tron this way (viem's `tron` chain, id 728126428, no
+            // caip2 override). Skip the one chain's icon rather than aborting the whole
+            // `.map()` batch — every other chain still gets stored.
+            failureLog('Failed to store network for %o: %o', key, error)
+          }
+        },
+      )
+      row.createCounter('placeholder', true)
+      row.increment('placeholder', placeholderChainKeys)
 
       const nativeTokens = new Map<ChainType | `${ChainType}-${number}`, string[]>([
         ['evm-369', ['0xA1077a294dDE1B09bB078844df40758a5D0f9a27']],
