@@ -7,9 +7,10 @@
  * pool and the terminal renderer, which a module that only serves a request must not do before it
  * is asked.
  */
-import { and, asc, eq, inArray, isNotNull, notExists, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, notExists, sql } from 'drizzle-orm'
 import type { DrizzleDB } from '../db/drizzle'
 import * as s from '../db/schema'
+import { textEqualsAny } from '../db/text-any'
 import type { SnapshotList, SnapshotTokenRow } from '../server/list/ipfs-snapshot'
 import type { PublishableList, PublishRepository, StoredSnapshot } from './publish-lists'
 import type { NoticeImage } from '../server/image/ipfs-notice'
@@ -225,7 +226,7 @@ export function createPublishRepository(options: PublishRepositoryOptions = {}):
       .leftJoin(s.listToken, eq(s.listToken.imageHash, s.image.imageHash))
       .leftJoin(s.list, eq(s.list.listId, s.listToken.listId))
       .leftJoin(s.provider, eq(s.provider.providerId, s.list.providerId))
-      .where(inArray(s.image.contentSha256, [...sha256s]))
+      .where(textEqualsAny(s.image.contentSha256, sha256s))
       .orderBy(asc(s.image.contentSha256), asc(s.image.imageHash), asc(s.listToken.listTokenId))
     return firstAttributionPerSha(rows)
   }
