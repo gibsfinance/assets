@@ -16,11 +16,12 @@ vi.mock('../../db/drizzle', () => ({ getDrizzle: vi.fn() }))
 // resize.ts imports the database index for its variant cache; the sprite tests never touch it, and loading it
 // starts the terminal view, which cannot run under a test runner.
 vi.mock('../../db', () => ({}))
+vi.mock('../../db/servable-list', () => ({ servableListVersion: () => ({ op: 'servable' }) }))
 vi.mock('../../db/schema', () => ({
   token: { networkId: 'networkId', providedId: 'providedId', tokenId: 'tokenId' },
   image: { ext: 'ext', imageHash: 'imageHash', content: 'content', mode: 'mode', uri: 'uri' },
   provider: { key: 'key', providerId: 'providerId' },
-  list: { key: 'key', listId: 'listId', providerId: 'providerId' },
+  list: { key: 'key', listId: 'listId', providerId: 'providerId', major: 'major', minor: 'minor', patch: 'patch' },
   listToken: {
     listId: 'listId',
     tokenId: 'tokenId',
@@ -33,6 +34,7 @@ vi.mock('../../db/schema', () => ({
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn((...args: unknown[]) => ({ op: 'eq', args })),
   asc: vi.fn((...args: unknown[]) => ({ op: 'asc', args })),
+  desc: vi.fn((...args: unknown[]) => ({ op: 'desc', args })),
   and: vi.fn((...args: unknown[]) => ({ op: 'and', args })),
   ne: vi.fn((...args: unknown[]) => ({ op: 'ne', args })),
   sql: Object.assign(vi.fn(), { join: vi.fn(), raw: vi.fn() }),
@@ -547,6 +549,21 @@ describe('sprite endpoints', () => {
 
       // A resolved list (not the 404 branch) proves `listKey || providerKey` found L1.
       expect(res.status).not.toHaveBeenCalledWith(404)
+    })
+
+    it('asks for the newest servable version, the one the list route serves', async () => {
+      const chain = makeChain([])
+      vi.mocked(getDrizzle).mockImplementation(() => chain as never)
+
+      await manifest(mockRequest(), mockResponse(), vi.fn())
+
+      const where = vi.mocked(chain.where as (...args: unknown[]) => unknown).mock.calls[0][0] as { args: unknown[] }
+      expect(where.args).toContainEqual({ op: 'servable' })
+      expect(chain.orderBy).toHaveBeenCalledWith(
+        { op: 'desc', args: ['major'] },
+        { op: 'desc', args: ['minor'] },
+        { op: 'desc', args: ['patch'] },
+      )
     })
   })
 

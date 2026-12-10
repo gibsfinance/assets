@@ -5,8 +5,9 @@ import config from '../../../config'
 import { type RequestHandler, type Response } from 'express'
 import httpErrors from 'http-errors'
 import { getDrizzle } from '../../db/drizzle'
-import { asc, eq, and, ne, sql as dsql } from 'drizzle-orm'
+import { asc, desc, eq, and, ne, sql as dsql } from 'drizzle-orm'
 import * as s from '../../db/schema'
+import { servableListVersion } from '../../db/servable-list'
 import { chainIdFilterMatch } from '../../chain-id'
 import { isLinkOnlyHost } from '../../link-only-hosts'
 import { LICENSE_LINK_HEADER } from './attribution'
@@ -175,7 +176,10 @@ async function resolveListId(providerKey: string, listKey: string): Promise<stri
     .select({ listId: s.list.listId })
     .from(s.list)
     .innerJoin(s.provider, eq(s.provider.providerId, s.list.providerId))
-    .where(and(eq(s.provider.key, providerKey), eq(s.list.key, listKey || providerKey)))
+    // The version the list route serves (newest servable), never an arbitrary row: a list versioned by
+    // membership has several, and an old or empty one made the sprite describe 0 tokens.
+    .where(and(eq(s.provider.key, providerKey), eq(s.list.key, listKey || providerKey), servableListVersion()))
+    .orderBy(desc(s.list.major), desc(s.list.minor), desc(s.list.patch))
     .limit(1)
   return row?.listId ?? null
 }
