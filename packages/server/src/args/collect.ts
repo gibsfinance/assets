@@ -53,11 +53,11 @@ export const collect = _.memoize(() => {
       required: false,
       default: config.concurrency.providers,
     },
-    rpc1: rpc('ethereum', 'https://rpc-ethereum.g4mm4.io'),
-    rpc369: rpc('pulsechain', 'https://rpc-pulsechain.g4mm4.io'),
+    rpc1: rpc('ethereum', 'https://ethereum-rpc.publicnode.com'),
+    rpc369: rpc('pulsechain', 'https://rpc.pulsechain.com'),
     rpc56: rpc('bsc'),
     rpc11155111: rpc('sepolia', 'https://ethereum-sepolia-rpc.publicnode.com'),
-    rpc943: rpc('pulsechainv4', 'https://rpc-testnet-pulsechain.g4mm4.io'),
+    rpc943: rpc('pulsechainv4', 'https://rpc.v4.testnet.pulsechain.com'),
   })
 
   // because of the circular dependency, this is how this is currently done
