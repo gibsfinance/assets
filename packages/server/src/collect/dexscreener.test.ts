@@ -1,7 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
 import { harness, createFakeTerminalRowProxy, createFakeTerminalSectionProxy } from './__testing__/collector-harness'
 
-vi.mock('../db', () => harness.dbModule)
+// `getCachedRequest` / `insertCacheRequest` are the `cache_request` helpers the icon loop uses
+// to skip recently checked chains. The harness has no model of that table, so they are stood in here.
+const cacheMock = vi.hoisted(() => ({
+  getCachedRequest: vi.fn(
+    async (_key: string) => undefined as { key: string; value: string; expiresAt: string } | undefined,
+  ),
+  insertCacheRequest: vi.fn(async (_request: { key: string; value: string; expiresAt: string }) => undefined),
+}))
+vi.mock('../db', () => ({ ...harness.dbModule, ...cacheMock }))
 vi.mock('../utils', () => harness.utilsModule)
 vi.mock('../fetch', () => harness.fetchModule)
 vi.mock('@gibs/utils/viem', () => harness.gibsUtilsViemModule)
@@ -52,6 +60,8 @@ const pairsFixtures = new Map<string, unknown[]>()
 
 beforeEach(() => {
   harness.reset()
+  cacheMock.getCachedRequest.mockReset()
+  cacheMock.insertCacheRequest.mockReset()
   pairsFixtures.clear()
   vi.useFakeTimers({ now: 0 })
 })
@@ -62,56 +72,68 @@ afterEach(() => {
 
 import dexscreener, { collect } from './dexscreener'
 import { chainIdToChain } from '@gibs/dexscreener'
-import * as cheerio from 'cheerio'
+import {
+  DEXSCREENER_CHAIN_ICON_RECHECK_MS,
+  dexscreenerChainIconCacheKey,
+  dexscreenerChainIconUrl,
+} from './dexscreener-chain-icons'
+import sharp from 'sharp'
 import * as fs from 'fs'
 import * as path from 'path'
 
 const WPLS = '0xA1077a294dDE1B09bB078844df40758a5D0f9a27'
 
-/**
- * The same sidebar-icon set `dexscreener.ts`'s own (unexported) `parseSidebarChainInfo`
- * builds, filtered to the chains `chainIdToChain` actually resolves — exactly the set
- * `collect()` fetches an icon for. Computed once so every test that reaches `collect()`
- * can queue a fixture for each without hand-maintaining a ~90-entry list.
- *
- * Excludes 'ethereum': `runCollect()` below removes it from `chainIdToChain` for the
- * duration of the call (see its own doc comment for why), and that removal means the icon
- * loop's own `chainIdToChain.get(key)` check skips it before ever fetching — a fixture
- * queued for it would just go unconsumed.
- */
-const fetchedSidebarIcons = (() => {
-  const file = path.join(process.cwd(), 'src', 'harvested', 'dexscreener', 'chain-sidebar.html')
-  const html = fs.readFileSync(file, 'utf8')
-  const $ = cheerio.load(html)
-  const nameToKey = (name: string) => name.toLowerCase().split(' ').join('')
-  const icons: { key: string; url: string }[] = []
-  $('.ds-nav-link').each((_i, el) => {
-    const img = $('img', el)
-    const chainName = img.attr('alt')
-    const chainImage = img.attr('src')
-    if (chainName && chainImage && chainIdToChain.has(nameToKey(chainName)) && nameToKey(chainName) !== 'ethereum') {
-      icons.push({ key: nameToKey(chainName), url: chainImage })
-    }
-  })
-  return icons
-})()
+/** A real, small PNG: stored as artwork once it is cleaned. */
+const realIconPng = await sharp({
+  create: { width: 64, height: 64, channels: 4, background: { r: 200, g: 40, b: 40, alpha: 1 } },
+})
+  .png()
+  .toBuffer()
+
+/** DexScreener's generic "no artwork" graphic, as the checked-in fixture. */
+const placeholderPng = fs.readFileSync(
+  path.join(process.cwd(), 'src', 'harvested', 'dexscreener', 'chain-placeholder.png'),
+)
+
+/** What a test answers DexScreener's icon request with, per chain key. */
+type IconAnswer = Parameters<typeof harness.queueFetchResponse>[1]
 
 /**
- * `fetchedSidebarIcons` minus 'tron': `chainIdToChain` resolves it to viem's `tron` chain
- * (id 728126428, no `caip2` override) — a non-Ethereum-Virtual-Machine chain mis-numbered
- * as eip155, which `insertNetworkFromChainId` rejects. Its icon still gets *fetched* (the
- * fetch happens before that check), but the network write that would record it never
- * completes — see the `try`/`catch` around `db.transaction` in `dexscreener.ts`'s icon
- * loop, and its own comment, for the full story of this real, previously-crashing bug
- * this test suite found and fixed.
+ * Every chain the icon loop asks DexScreener about: every key of `chainIdToChain`. 'ethereum' is
+ * left out because `runCollect()` below removes it for the duration of the call (see its own doc
+ * comment), so the loop never reaches it.
  */
-const storedNetworkIcons = fetchedSidebarIcons.filter(({ key }) => key !== 'tron')
+const iconChainKeys = [...chainIdToChain.keys()].filter((key) => key !== 'ethereum')
 
-const queueNetworkIconFetches = () => {
-  for (const { url } of fetchedSidebarIcons) {
-    harness.queueFetchResponse(url, { bodyBuffer: Buffer.from(`fixture-network-icon:${url}`) })
+/**
+ * The chains whose real icon reaches the network write. 'tron' is left out: `chainIdToChain`
+ * resolves it to viem's `tron` chain (id 728126428, no `caip2` override), a non-Ethereum-Virtual-
+ * Machine chain mis-numbered as eip155, which `insertNetworkFromChainId` rejects. Its icon is
+ * fetched and cleaned first, and the network write is what fails.
+ */
+const storedNetworkIcons = iconChainKeys.filter((key) => key !== 'tron')
+
+/**
+ * Queues DexScreener's icon answer for every chain. Chains named in `answers` get that answer;
+ * the rest get real artwork.
+ */
+const queueNetworkIconFetches = (answers: Record<string, IconAnswer> = {}) => {
+  for (const key of iconChainKeys) {
+    harness.queueFetchResponse(dexscreenerChainIconUrl(key), answers[key] ?? { bodyBuffer: realIconPng })
   }
 }
+
+/** The network id a stored chain icon is written under: its `caip2` override, else its numeric id as eip155. */
+const networkIdOf = (key: string) => {
+  const chain = chainIdToChain.get(key)!
+  return chain.caip2 ?? `eip155-${chain.id}`
+}
+
+/** Answers every chain with DexScreener's placeholder, except the chains named in `realKeys`. */
+const placeholderAnswersExcept = (realKeys: string[]): Record<string, IconAnswer> =>
+  Object.fromEntries(
+    iconChainKeys.filter((key) => !realKeys.includes(key)).map((key) => [key, { bodyBuffer: placeholderPng }]),
+  )
 
 /**
  * `Collector.collectDecimals` reads decimals for every token in its current pending
@@ -195,7 +217,7 @@ describe('dexscreener collector', () => {
     expect(manifest).toEqual([{ providerKey: 'dexscreener', lists: [{ listKey: 'api' }] }])
   })
 
-  it('stores a network icon for every sidebar chain chainIdToChain resolves', async () => {
+  it('stores a network icon for every chain whose answer is real artwork', async () => {
     queueNetworkIconFetches()
     // No pair data for the native starting token — one decimals round for PulseChain's
     // WPLS, isolating this test to the network-icon phase for its assertions.
@@ -401,6 +423,10 @@ describe('dexscreener collector', () => {
     const gate = new Promise<void>((resolve) => {
       releaseGate = resolve
     })
+    let reachGate: () => void = () => {}
+    const gateReached = new Promise<void>((resolve) => {
+      reachGate = resolve
+    })
     const multicall = harness.utilsModule.chainToPublicClient({ id: 369 }).multicall as Mock
     let gatedOnce = false
     // Reimplements the harness's own default queue-consuming behavior directly (rather
@@ -412,6 +438,7 @@ describe('dexscreener collector', () => {
     multicall.mockImplementation(async (args: { contracts: unknown[] }) => {
       if (args.contracts.length > 0 && !gatedOnce) {
         gatedOnce = true
+        reachGate()
         await gate
       }
       if (args.contracts.length === 0) return []
@@ -426,6 +453,9 @@ describe('dexscreener collector', () => {
     try {
       const run = collect(controller.signal)
       run.catch(() => {})
+      // The icon phase now does real image work (sharp runs on libuv, not the microtask queue)
+      // before the native walk starts, so wait for the walk to reach the gate rather than counting ticks.
+      await gateReached
       // `collect()` depends only on the (ungated) mocked `tokenPairs`, so it finishes —
       // including marking FXQ pending — while `collectDecimals` sits blocked on the gate.
       // Nothing beyond this point *can* progress until the gate releases, so flushing far
@@ -510,26 +540,6 @@ describe('dexscreener collector', () => {
     expect(stored).toHaveLength(2)
   })
 
-  it('falls back to the icon URL itself when the fetched image buffer comes back empty', async () => {
-    const brokenIcon = fetchedSidebarIcons[0]!
-    for (const { key, url } of fetchedSidebarIcons) {
-      if (key === brokenIcon.key) {
-        harness.queueFetchResponse(url, { status: 404 })
-      } else {
-        harness.queueFetchResponse(url, { bodyBuffer: Buffer.from(`fixture-network-icon:${url}`) })
-      }
-    }
-    queueDecimals(1)
-
-    await runCollect(new AbortController().signal)
-
-    // `responseToBuffer` returns null for a non-ok response, so `image ?? url.href`
-    // falls through to the icon's own URL string rather than dropping the row.
-    const stored = harness.state.networkImages.find((image) => image.uri === brokenIcon.url)
-    expect(stored).toBeDefined()
-    expect(stored?.uri).toBe(brokenIcon.url)
-  })
-
   it('falls back to the type-wide native starting token when no per-chain-id override exists', async () => {
     // `nativeTokens` keys most chains by `${type}-${id}` (e.g. "evm-369") but also
     // carries a bare-type fallback ("solana") for chains that do not need a per-chain-id
@@ -603,5 +613,109 @@ describe('dexscreener collector', () => {
     expect(dexscreenerApiMock.tokenPairs).toHaveBeenCalledWith(
       expect.objectContaining({ tokenAddress: solanaNativeToken.toLowerCase() }),
     )
+  })
+  it('stores a real icon for a chain the old sidebar never listed', async () => {
+    queueNetworkIconFetches(placeholderAnswersExcept(['robinhood']))
+
+    await runCollect(new AbortController().signal)
+
+    expect(harness.state.networkImages.map((image) => image.chainId)).toEqual([networkIdOf('robinhood')])
+  })
+
+  it('skips a placeholder answer before any network write, and counts it once on the terminal row', async () => {
+    queueNetworkIconFetches(placeholderAnswersExcept([]))
+    const row = createFakeTerminalRowProxy()
+    row.get.mockReturnValue(createFakeTerminalSectionProxy())
+    harness.utilsModule.terminal.issue.mockReturnValueOnce(row)
+
+    await runCollect(new AbortController().signal)
+
+    expect(harness.state.networkImages).toEqual([])
+    // insertNetworkFromChainId(0) is the discover/collect setup row for the provider's own list; any
+    // other call would be a chain's network row, which a placeholder must never create.
+    const chainNetworkWrites = harness.dbModule.insertNetworkFromChainId.mock.calls.filter(([id]) => id !== 0)
+    expect(chainNetworkWrites).toEqual([])
+    expect(row.increment).toHaveBeenCalledWith('placeholder', new Set(iconChainKeys))
+  })
+
+  it('records a placeholder check so the next pass skips that chain for a day', async () => {
+    queueNetworkIconFetches(placeholderAnswersExcept([]))
+
+    await runCollect(new AbortController().signal)
+
+    expect(cacheMock.insertCacheRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ key: dexscreenerChainIconCacheKey('robinhood') }),
+    )
+  })
+
+  it('records a stored icon with an expiry one recheck window ahead', async () => {
+    queueNetworkIconFetches(placeholderAnswersExcept(['robinhood']))
+
+    await runCollect(new AbortController().signal)
+
+    const [request] = cacheMock.insertCacheRequest.mock.calls.find(
+      ([entry]) => entry.key === dexscreenerChainIconCacheKey('robinhood'),
+    )!
+    expect(Date.parse(request.expiresAt)).toBe(DEXSCREENER_CHAIN_ICON_RECHECK_MS)
+  })
+
+  it('does not request a chain whose check is still unexpired in the cache', async () => {
+    cacheMock.getCachedRequest.mockImplementation(async (key: string) =>
+      key === dexscreenerChainIconCacheKey('robinhood')
+        ? { key, value: 'checked', expiresAt: new Date(DEXSCREENER_CHAIN_ICON_RECHECK_MS).toISOString() }
+        : undefined,
+    )
+    queueNetworkIconFetches()
+    queueDecimals(1)
+
+    await runCollect(new AbortController().signal)
+
+    const requestedUrls = harness.fetchModule.fetch.mock.calls.map(([url]) => String(url))
+    expect(requestedUrls).not.toContain(dexscreenerChainIconUrl('robinhood'))
+    expect(requestedUrls).toContain(dexscreenerChainIconUrl('monad'))
+  })
+
+  it('writes no cache entry for a network error or a non-2xx answer, so the next pass retries them', async () => {
+    queueNetworkIconFetches({ robinhood: new Error('connection reset'), monad: { status: 404 } })
+    queueDecimals(1)
+
+    await runCollect(new AbortController().signal)
+
+    const recordedKeys = cacheMock.insertCacheRequest.mock.calls.map(([request]) => request.key)
+    expect(recordedKeys).not.toContain(dexscreenerChainIconCacheKey('robinhood'))
+    expect(recordedKeys).not.toContain(dexscreenerChainIconCacheKey('monad'))
+    expect(recordedKeys).toContain(dexscreenerChainIconCacheKey('pulsechain'))
+    const failingKeys = ['robinhood', 'monad']
+    // Icons finish in whatever order the concurrent batch completes them, so compare as sets of ids.
+    expect(harness.state.networkImages.map((image) => image.chainId).sort()).toEqual(
+      storedNetworkIcons
+        .filter((key) => !failingKeys.includes(key))
+        .map(networkIdOf)
+        .sort(),
+    )
+  })
+  it('skips a chain whose answer is not an image, with no cache entry so the next pass retries it', async () => {
+    queueNetworkIconFetches({ monad: { bodyBuffer: Buffer.from('<html>not an icon</html>') } })
+    queueDecimals(1)
+
+    await runCollect(new AbortController().signal)
+
+    const recordedKeys = cacheMock.insertCacheRequest.mock.calls.map(([request]) => request.key)
+    expect(recordedKeys).not.toContain(dexscreenerChainIconCacheKey('monad'))
+    expect(harness.gibsUtilsModule.failureLog).toHaveBeenCalledWith('Icon for %o is not a usable image', 'monad')
+  })
+
+  it('writes no cache entry when the icon is not kept, so the next pass retries it', async () => {
+    // insertImage returns nothing for an image it will not keep. The first chain to store is the one that loses it.
+    harness.dbModule.fetchImageAndStoreForNetwork.mockResolvedValueOnce(undefined)
+    queueNetworkIconFetches()
+    queueDecimals(1)
+
+    await runCollect(new AbortController().signal)
+
+    const storedRecords = cacheMock.insertCacheRequest.mock.calls.filter(
+      ([request]) => request.key.startsWith('dexscreener-chain-icon-') && request.value === 'checked',
+    )
+    expect(storedRecords).toHaveLength(storedNetworkIcons.length - 1)
   })
 })

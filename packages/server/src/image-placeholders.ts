@@ -40,7 +40,7 @@ export const knownPlaceholders: readonly KnownPlaceholder[] = [
     note:
       'DexScreener chain icon for networks it carries no artwork for: a grey circle with a ' +
       'question mark, served as HTTP 200 from dd.dexscreener.com/ds-data/chains/<chain>.png. ' +
-      '31 of the 97 chains in the harvested sidebar resolve to this one file. Fixture: ' +
+      '31 of the 97 chains in an April 2025 copy of the DexScreener chain menu resolve to this one file. Fixture: ' +
       'src/harvested/dexscreener/chain-placeholder.png',
     fingerprint: 'a27284ae7ebe270ca5583dff1cbfb7489f3609a74c88d183b4a66233ff3ad734',
     byteLength: 903,

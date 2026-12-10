@@ -6,9 +6,10 @@
  * CID in CID order, so the answer does not change between requests. A digest with no row is absent
  * from the map, and its logo keeps its gib.show address.
  */
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import type { DrizzleDB } from '../db/drizzle'
 import * as s from '../db/schema'
+import { textEqualsAny } from '../db/text-any'
 import { IMAGE_KIND } from './published-kinds'
 
 /** Options for {@link lookupPublishedImageCids}. */
@@ -33,7 +34,7 @@ export async function lookupPublishedImageCids(
   const rows = await database
     .select({ sha256: s.ipfsPublished.sha256, cid: s.ipfsPublished.cid })
     .from(s.ipfsPublished)
-    .where(and(eq(s.ipfsPublished.kind, IMAGE_KIND), inArray(s.ipfsPublished.sha256, [...sha256s])))
+    .where(and(eq(s.ipfsPublished.kind, IMAGE_KIND), textEqualsAny(s.ipfsPublished.sha256, sha256s)))
     .orderBy(asc(s.ipfsPublished.cid))
   for (const row of rows) {
     if (!cids.has(row.sha256)) cids.set(row.sha256, row.cid)

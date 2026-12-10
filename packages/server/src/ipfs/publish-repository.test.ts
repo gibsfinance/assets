@@ -214,6 +214,9 @@ describe('createPublishRepository object and notice methods', () => {
         listAttribution: null,
       },
     ])
+    const condition = harness.queries[0].steps.find((step) => step.method === 'where')!.args[0]
+    expect(renderSql(condition)).toContain('= any(')
+    expect(sqlParams(condition)).toEqual([['a'.repeat(64)]])
   })
 
   it('finds published images that no stored image names', async () => {

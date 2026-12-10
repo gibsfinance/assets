@@ -34,8 +34,11 @@ describe('collect', () => {
     // builds — inspecting it exercises the real `rpc()` helper and its `coerce`,
     // not a re-implementation of them.
     const [, schema] = parse.mock.calls[0] as [string, Record<string, any>]
-    expect(schema.rpc1.default).toEqual(['https://rpc-ethereum.g4mm4.io'])
-    expect(schema.rpc369.default).toEqual(['https://rpc-pulsechain.g4mm4.io'])
+    // The g4mm4 hosts these used to name stopped resolving in December 2026,
+    // which failed the omnibridge collector on every pass.
+    expect(schema.rpc1.default).toEqual(['https://ethereum-rpc.publicnode.com'])
+    expect(schema.rpc369.default).toEqual(['https://rpc.pulsechain.com'])
+    expect(schema.rpc943.default).toEqual(['https://rpc.v4.testnet.pulsechain.com'])
     expect(schema.rpc56.default).toEqual([])
     // A CLI value can arrive as one comma-joined string; coerce must flatten it
     // back into distinct URLs or the load balancer would treat it as one bogus

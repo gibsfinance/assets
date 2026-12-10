@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { SQL } from 'drizzle-orm'
+import { PgDialect } from 'drizzle-orm/pg-core'
 import { lookupPublishedImageCids } from './published-image-cids'
 
 const SHA_A = 'a'.repeat(64)
@@ -33,6 +35,16 @@ describe('lookupPublishedImageCids', () => {
     expect(cids.get(SHA_A)).toBe('cid-1')
     expect(cids.size).toBe(1)
     expect(where).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends any number of digests as one array parameter', async () => {
+    const { database, where } = fakeDatabase([])
+    const digests = Array.from({ length: 70_000 }, (_, index) => index.toString(16).padStart(64, '0'))
+    await lookupPublishedImageCids(digests, { database })
+    const condition = (where.mock.calls[0] as unknown as [SQL])[0]
+    const query = new PgDialect().sqlToQuery(condition)
+    expect(query.sql).toContain('= any($2::text[])')
+    expect(query.params).toEqual(['image', digests])
   })
 
   it('uses the process database when none is given', async () => {
