@@ -406,6 +406,23 @@ await check('search ranks USDC', async () => {
   return ok ? '' : `first result is ${first.symbol} on chain ${first.chainId} (${first.address})`
 })
 
+// The collector's last pass. Failures there used to show only in container logs: image publishing to IPFS
+// and omnibridge failed on every pass for weeks unnoticed. A user-submitted list (`user-*`) is left out,
+// because a dead list somebody else owns is not something a deploy can fix.
+await check('last collection pass', async () => {
+  const pass = await getJson('/stats/collection')
+  const problems = []
+  if (pass.crashed) problems.push('crashed')
+  if (pass.overdue === null) problems.push('no interval recorded')
+  if (pass.overdue === true) problems.push(`overdue since ${pass.endedAt}`)
+  const failed = pass.failedProviders.filter((key) => !key.startsWith('user-'))
+  if (failed.length) problems.push(`failed: ${failed.join(' ')}`)
+  for (const [step, outcome] of Object.entries(pass.ipfs)) {
+    if (outcome === 'failed' || outcome > 0) problems.push(`ipfs ${step}: ${outcome}`)
+  }
+  return problems.join('; ')
+})
+
 const pad = (value, width) => String(value).padEnd(width)
 const padStart = (value, width) => String(value).padStart(width)
 
