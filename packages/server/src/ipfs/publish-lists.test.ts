@@ -64,9 +64,7 @@ const fakeRepository = (state: FakeRepositoryState) => {
     }),
     listTokens: vi.fn(async () => state.tokens ?? []),
     snapshotsOfList: vi.fn(async (listId: string) => (state.snapshots ?? []).filter((row) => row.listId === listId)),
-    allSnapshots: vi.fn(async () => state.snapshots ?? []),
     recordSnapshot: vi.fn(async () => undefined),
-    markUnpinned: vi.fn(async () => undefined),
   }
   return repository
 }
@@ -120,7 +118,6 @@ describe('publishListSnapshots', () => {
       listsConsidered: 1,
       alreadyPublished: 0,
       newSnapshots: 1,
-      unpinnedSnapshots: 0,
       failures: [],
     })
   })
@@ -219,10 +216,12 @@ describe('publishListSnapshots', () => {
     expect(byList.listsConsidered).toBe(1)
   })
 
-  it('keeps the newest three pinned snapshots of a list, and unpins the older one', async () => {
+  it('never unpins, even when a list has many older pinned snapshots', async () => {
     const repository = fakeRepository({
+      lists: [{ providerKey: 'example', listKey: 'main' }],
+      served: { 'example/main': 'list-a' },
       snapshots: [
-        snapshot({ sha256: '1'.repeat(64), cid: 'cid-oldest', publishedAtMs: 1 }),
+        snapshot({ sha256: '1'.repeat(64), cid: 'cid-1', publishedAtMs: 1 }),
         snapshot({ sha256: '2'.repeat(64), cid: 'cid-2', publishedAtMs: 2 }),
         snapshot({ sha256: '3'.repeat(64), cid: 'cid-3', publishedAtMs: 3 }),
         snapshot({ sha256: '4'.repeat(64), cid: 'cid-4', publishedAtMs: 4 }),
@@ -230,63 +229,23 @@ describe('publishListSnapshots', () => {
     })
     const pinning = fakePinning()
     const summary = await publishListSnapshots(baseOptions({ repository, pinning: pinning as never }))
-    expect(pinning.unpin.mock.calls).toEqual([['cid-oldest']])
-    expect(repository.markUnpinned).toHaveBeenCalledWith({
-      listId: 'list-a',
-      sha256: '1'.repeat(64),
-      unpinnedAtMs: 9_999,
-    })
-    expect(summary.unpinnedSnapshots).toBe(1)
-  })
-
-  it('does not unpin a CID that a kept snapshot of another list still names', async () => {
-    const shared = 'cid-shared'
-    const repository = fakeRepository({
-      snapshots: [
-        snapshot({ listId: 'list-a', sha256: '1'.repeat(64), cid: shared, publishedAtMs: 1 }),
-        snapshot({ listId: 'list-a', sha256: '2'.repeat(64), cid: 'cid-2', publishedAtMs: 2 }),
-        snapshot({ listId: 'list-a', sha256: '3'.repeat(64), cid: 'cid-3', publishedAtMs: 3 }),
-        snapshot({ listId: 'list-a', sha256: '4'.repeat(64), cid: 'cid-4', publishedAtMs: 4 }),
-        snapshot({ listId: 'list-b', sha256: '5'.repeat(64), cid: shared, publishedAtMs: 1 }),
-      ],
-    })
-    const pinning = fakePinning()
-    const summary = await publishListSnapshots(baseOptions({ repository, pinning: pinning as never }))
-    expect(pinning.unpin).not.toHaveBeenCalledWith(shared)
-    expect(summary.unpinnedSnapshots).toBe(0)
-  })
-
-  it('keeps a CID pinned, and reports it, when its unpin fails', async () => {
-    const repository = fakeRepository({
-      snapshots: [
-        snapshot({ sha256: '1'.repeat(64), cid: 'cid-stuck', publishedAtMs: 1 }),
-        snapshot({ sha256: '2'.repeat(64), cid: 'cid-2', publishedAtMs: 2 }),
-        snapshot({ sha256: '3'.repeat(64), cid: 'cid-3', publishedAtMs: 3 }),
-        snapshot({ sha256: '4'.repeat(64), cid: 'cid-4', publishedAtMs: 4 }),
-      ],
-    })
-    const pinning = fakePinning()
-    pinning.unpin.mockRejectedValueOnce(new Error('unpin refused'))
-    const summary = await publishListSnapshots(baseOptions({ repository, pinning: pinning as never }))
-    expect(repository.markUnpinned).not.toHaveBeenCalled()
-    expect(summary.unpinnedSnapshots).toBe(0)
-    expect(summary.failures).toEqual([{ target: 'cid-stuck', message: 'unpin refused' }])
-  })
-
-  it('counts retention in a dry run without unpinning', async () => {
-    const repository = fakeRepository({
-      snapshots: [
-        snapshot({ sha256: '1'.repeat(64), cid: 'cid-oldest', publishedAtMs: 1 }),
-        snapshot({ sha256: '2'.repeat(64), cid: 'cid-2', publishedAtMs: 2 }),
-        snapshot({ sha256: '3'.repeat(64), cid: 'cid-3', publishedAtMs: 3 }),
-        snapshot({ sha256: '4'.repeat(64), cid: 'cid-4', publishedAtMs: 4 }),
-      ],
-    })
-    const pinning = fakePinning()
-    const summary = await publishListSnapshots(baseOptions({ repository, pinning: pinning as never, dryRun: true }))
+    expect(summary).toMatchObject({ newSnapshots: 1, failures: [] })
     expect(pinning.unpin).not.toHaveBeenCalled()
-    expect(repository.markUnpinned).not.toHaveBeenCalled()
-    expect(summary.unpinnedSnapshots).toBe(1)
+    expect(summary).not.toHaveProperty('unpinnedSnapshots')
+  })
+
+  it('never unpins in a dry run either', async () => {
+    const repository = fakeRepository({
+      lists: [{ providerKey: 'example', listKey: 'main' }],
+      served: { 'example/main': 'list-a' },
+      snapshots: [
+        snapshot({ sha256: '1'.repeat(64), cid: 'cid-1' }),
+        snapshot({ sha256: '2'.repeat(64), cid: 'cid-2' }),
+      ],
+    })
+    const pinning = fakePinning()
+    await publishListSnapshots(baseOptions({ repository, pinning: pinning as never, dryRun: true }))
+    expect(pinning.unpin).not.toHaveBeenCalled()
   })
 })
 

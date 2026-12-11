@@ -7,7 +7,6 @@ const listSummary = {
   listsConsidered: 1,
   alreadyPublished: 0,
   newSnapshots: 1,
-  unpinnedSnapshots: 0,
   failures: [],
 }
 const imageSummary = {
@@ -16,7 +15,7 @@ const imageSummary = {
   alreadyPublished: 0,
   newImages: 2,
   failures: [],
-  notice: { outcome: 'published', cid: 'c', sha256: 's', releasedPrevious: 0, failures: [] },
+  notice: { outcome: 'published', cid: 'c', sha256: 's', failures: [] },
 }
 
 const build = (environment: Record<string, string | undefined>, overrides: Partial<AfterCollectionOptions> = {}) => {

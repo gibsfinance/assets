@@ -794,8 +794,8 @@ export const ipfsPublished = pgTable(
 )
 
 /**
- * The IPFS snapshots of a token list, one row per snapshot. A list keeps its newest three pinned
- * snapshots; an older one is unpinned, and `unpinned_at` says when. The row stays for history.
+ * The IPFS snapshots of a token list, one row per snapshot. The publisher never unpins a snapshot.
+ * `unpinned_at` is set only on rows that an earlier retention rule unpinned, and says when; those rows stay for history.
  * `(list_id, sha256)` is unique: the same bytes are one snapshot of one list.
  */
 export const listIpfsSnapshot = pgTable(

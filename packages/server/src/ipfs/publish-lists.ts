@@ -1,6 +1,6 @@
 /**
  * @module ipfs/publish-lists
- * Pins the current version of each token list to IPFS, and keeps the newest few pinned.
+ * Pins the current version of each token list to IPFS. Nothing is unpinned here.
  *
  * For each list with a published version:
  *  1. build the canonical copy (`server/list/ipfs-snapshot.ts`), so the same rows give the same bytes;
@@ -8,9 +8,8 @@
  *  3. otherwise pin the exact bytes (`pinFileToIPFS`, CIDv1), write them to the image store, and record
  *     the CID.
  *
- * Retention then keeps the newest {@link RETAINED_LIST_SNAPSHOTS} pinned snapshots of each list and
- * unpins the rest. A CID that a kept snapshot still names is never unpinned, because identical bytes
- * can belong to two lists.
+ * Older snapshots stay pinned. gib.show and staging share one Pinata account, and staging's key may not
+ * unpin, so no automatic path unpins. The manual `ipfs unpin-orphans` command is the only unpin.
  *
  * Every dependency comes in through {@link PublishListsOptions}, so a run can be rehearsed with fakes.
  * A dry run calls nothing that changes state; its counts are the counts a real run would act on.
@@ -22,9 +21,6 @@ import type { SnapshotList, SnapshotTokenRow } from '../server/list/ipfs-snapsho
 import { buildIpfsListSnapshot } from '../server/list/ipfs-snapshot'
 import type { Pacer } from './pacer'
 import { sanitizePinName } from './pin-name'
-
-/** How many pinned snapshots each list keeps. The newest are kept. */
-export const RETAINED_LIST_SNAPSHOTS = 3
 
 /** A list that may have a published version, by its provider and list keys. */
 export type PublishableList = { providerKey: string; listKey: string }
@@ -49,8 +45,6 @@ export interface PublishRepository {
   listTokens(listId: string): Promise<SnapshotTokenRow[]>
   /** Every snapshot row of one list. */
   snapshotsOfList(listId: string): Promise<StoredSnapshot[]>
-  /** Every snapshot row of every list. */
-  allSnapshots(): Promise<StoredSnapshot[]>
   /** Records a pinned snapshot. Writing a row that exists again makes it pinned. */
   recordSnapshot(snapshot: {
     listId: string
@@ -59,8 +53,6 @@ export interface PublishRepository {
     byteSize: number
     publishedAtMs: number
   }): Promise<void>
-  /** Records that a snapshot is no longer pinned. */
-  markUnpinned(snapshot: { listId: string; sha256: string; unpinnedAtMs: number }): Promise<void>
 }
 
 /** Options for {@link publishListSnapshots}. */
@@ -76,7 +68,7 @@ export type PublishListsOptions = {
   /** The public address logos are built on. */
   logoBaseUrl: string
   repository: PublishRepository
-  pinning: Pick<PinningClient, 'add' | 'unpin'>
+  pinning: Pick<PinningClient, 'add'>
   store: Pick<BlobStore, 'put'>
   pacer: Pacer
   /** Clock in milliseconds. */
@@ -87,7 +79,7 @@ export type PublishListsOptions = {
 export type PublishFailure = { target: string; message: string }
 
 /**
- * What one run did. In a dry run, `newSnapshots` and `unpinnedSnapshots` count what a real run would do.
+ * What one run did. In a dry run, `newSnapshots` counts what a real run would pin.
  */
 export type PublishListsSummary = {
   dryRun: boolean
@@ -97,8 +89,6 @@ export type PublishListsSummary = {
   alreadyPublished: number
   /** Snapshots pinned by this run, or, in a dry run, that would be pinned. */
   newSnapshots: number
-  /** Snapshot rows that stopped being pinned, or, in a dry run, would stop. */
-  unpinnedSnapshots: number
   failures: PublishFailure[]
 }
 
@@ -176,54 +166,8 @@ const publishOneList = async (options: PublishListsOptions, list: PublishableLis
   }
 }
 
-/** The snapshot rows that should be unpinned: pinned, older than the newest kept, and not kept by another list. */
-const snapshotsToUnpin = (rows: readonly StoredSnapshot[]): StoredSnapshot[] => {
-  const pinned = rows.filter((row) => row.unpinnedAtMs === null)
-  const keptKeys = new Set<string>()
-  const keptCids = new Set<string>()
-  const listIds = [...new Set(pinned.map((row) => row.listId))]
-  for (const listId of listIds) {
-    const newestFirst = pinned
-      .filter((row) => row.listId === listId)
-      .sort((first, second) => second.publishedAtMs - first.publishedAtMs)
-    for (const row of newestFirst.slice(0, RETAINED_LIST_SNAPSHOTS)) {
-      keptKeys.add(`${row.listId}\u0000${row.sha256}`)
-      keptCids.add(row.cid)
-    }
-  }
-  return pinned.filter((row) => !keptKeys.has(`${row.listId}\u0000${row.sha256}`) && !keptCids.has(row.cid))
-}
-
-/** Unpins the snapshots that retention releases. A CID whose unpin fails keeps its rows pinned. */
-const applyRetention = async (
-  options: PublishListsOptions,
-): Promise<{ unpinnedSnapshots: number; failures: PublishFailure[] }> => {
-  const { repository, pinning, pacer, now, dryRun } = options
-  const releasable = snapshotsToUnpin(await repository.allSnapshots())
-  if (dryRun) return { unpinnedSnapshots: releasable.length, failures: [] }
-  const cids = [...new Set(releasable.map((row) => row.cid))]
-  const outcomes = await mapWithConcurrency(cids, 1, async (cid) => {
-    try {
-      await pacer.turn()
-      await pinning.unpin(cid)
-      return { cid, failure: null }
-    } catch (error) {
-      return { cid, failure: { target: cid, message: errorMessage(error) } satisfies PublishFailure }
-    }
-  })
-  const releasedCids = new Set(outcomes.filter((outcome) => outcome.failure === null).map((outcome) => outcome.cid))
-  const rowsToMark = releasable.filter((row) => releasedCids.has(row.cid))
-  for (const row of rowsToMark) {
-    await repository.markUnpinned({ listId: row.listId, sha256: row.sha256, unpinnedAtMs: now() })
-  }
-  return {
-    unpinnedSnapshots: rowsToMark.length,
-    failures: outcomes.flatMap((outcome) => (outcome.failure === null ? [] : [outcome.failure])),
-  }
-}
-
 /**
- * Pins the served version of each list that changed, then applies retention.
+ * Pins the served version of each list that changed. Nothing is unpinned.
  *
  * @param options See {@link PublishListsOptions}.
  * @returns The summary. Its `failures` is empty when everything worked.
@@ -231,17 +175,12 @@ const applyRetention = async (
 export async function publishListSnapshots(options: PublishListsOptions): Promise<PublishListsSummary> {
   const lists = (await options.repository.listPublishableLists()).filter(matchesFilter(options))
   const outcomes = await mapWithConcurrency(lists, options.concurrency, (list) => publishOneList(options, list))
-  const retention = await applyRetention(options)
   const served = outcomes.filter((outcome) => outcome.kind !== 'no-served-version')
   return {
     dryRun: options.dryRun,
     listsConsidered: served.length,
     alreadyPublished: outcomes.filter((outcome) => outcome.kind === 'already-published').length,
     newSnapshots: outcomes.filter((outcome) => outcome.kind === 'published').length,
-    unpinnedSnapshots: retention.unpinnedSnapshots,
-    failures: [
-      ...outcomes.flatMap((outcome) => (outcome.kind === 'failed' ? [outcome.failure] : [])),
-      ...retention.failures,
-    ],
+    failures: outcomes.flatMap((outcome) => (outcome.kind === 'failed' ? [outcome.failure] : [])),
   }
 }

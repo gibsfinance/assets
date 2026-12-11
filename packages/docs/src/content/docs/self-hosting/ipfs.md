@@ -51,11 +51,11 @@ yarn workspace server run start:ipfs publish-lists --no-dry-run
 yarn workspace server run start:ipfs publish-lists --no-dry-run --provider <providerKey> --list <listKey>
 ```
 
-- **Dry run is the default.** Without `--no-dry-run` nothing is pinned, stored or unpinned. The summary shows what a real run would do.
+- **Dry run is the default.** Without `--no-dry-run` nothing is pinned or stored. The summary shows what a real run would do.
 - `--concurrency <n>` sets how many lists are handled at once. The default is 1. The request rate is set by `IPFS_PUBLISH_REQUESTS_PER_MINUTE`, not by this number.
 - `--provider` and `--list` limit the run to one provider, or to one list.
-- The summary prints as JSON. It lists the lists considered, the lists already published, the new snapshots, the snapshots unpinned, and any failures.
-- The exit code is 0 when every step worked. It is 1 when a pin, an unpin or a setting failed, after the rest of the run finished. It is 2 for a bad command line.
+- The summary prints as JSON. It lists the lists considered, the lists already published, the new snapshots, and any failures.
+- The exit code is 0 when every step worked. It is 1 when a pin or a setting failed, after the rest of the run finished. It is 2 for a bad command line.
 
 A run that needs Pinata stops with one line that names the missing setting, when `IPFS_PUBLISH_PINATA_TOKEN` is not set.
 
@@ -74,9 +74,11 @@ A value that is not a whole number of at least one falls back to its default.
 
 Pinata's paid plan allows 250 requests a minute. The default of 120 leaves room for retries and for a second process. When Pinata answers 429, the request waits for the `Retry-After` time, or for a growing backoff when that header is missing, and then tries again.
 
-## Retention
+## Older snapshots
 
-Each list keeps its newest three pinned snapshots. An older snapshot is unpinned, and its row stays for history, with the time it was unpinned. A CID that a kept snapshot still names is never unpinned, because identical bytes can belong to two lists. The bytes of every snapshot stay in this server's image store, so `/ipfs/<cid>` can still answer for an unpinned CID that was published by this server. Public gateways may stop serving content that is no longer pinned.
+The publisher never unpins a snapshot. Every snapshot of a list stays pinned, so older versions stay available on IPFS. The list IPFS index names the newest snapshot, and its `previous` field lists only the two newest older ones. The index does not list the rest, but they stay pinned and readable by CID.
+
+Older rows from an earlier release may show an unpinned time. The server does not serve those rows in the index. Their bytes stay in this server's image store, so `/ipfs/<cid>` still answers for them.
 
 ## Images and the notice
 
@@ -85,9 +87,9 @@ Stored raster logos (PNG, JPEG, GIF, WebP and AVIF) are published to IPFS too. V
 Run the commands from `packages/server` with `yarn workspace server run start:ipfs <command>`. Each one is a dry run unless you add `--no-dry-run`, and each prints a JSON summary.
 
 - `publish-images [--no-dry-run] [--limit <n>]` pins the images that are not on IPFS yet. A run that stops halfway continues where it left off. `--limit` caps the uploads in one run, which is useful for a first trial.
-- `unpin-orphans [--no-dry-run]` unpins published images that no stored image uses any more. A row is forgotten only after its unpin succeeds.
+- `unpin-orphans [--no-dry-run]` unpins published images that no stored image uses any more. A row is forgotten only after its unpin succeeds. This command is the only thing that unpins. Run it by hand.
 
-Each `publish-images` run also publishes a NOTICE file. It lists each source of the published logos, with its licence, licence text, copyright line and artwork repository. Only the newest notice stays pinned. The list IPFS index names it as `notice: { cid, uri }`, or `null` when none is pinned.
+Each `publish-images` run also publishes a NOTICE file. It lists each source of the published logos, with its licence, licence text, copyright line and artwork repository. When the notice text changes, the new notice is pinned. Older notices stay pinned too. The list IPFS index names the newest one as `notice: { cid, uri }`, or `null` when none is pinned.
 
 ## Preferring IPFS addresses for logos
 
@@ -112,4 +114,4 @@ Pinata treats a `/` in a pin name as a folder path and wraps the file in a direc
 
 Pinata stores one copy of a file, and identical files share one pin. If two environments, such as staging and production, use one Pinata account, an unpin from one of them can remove content the other still serves.
 
-So every environment that does not own the account must use a key with no unpin right. Pinata then refuses an unpin with HTTP 403. The publisher reports that refusal as a failure for the content identifier, names the missing right, and keeps the record, so the content stays marked as pinned. Only the production key may unpin.
+So the publisher never unpins on its own. Staging and production do the same work, and neither removes the other's pins. Only the manual `unpin-orphans` command unpins. Run it with `--no-dry-run` only where the key has the unpin right. Pinata refuses an unpin with HTTP 403 when the key lacks that right. The publisher reports that refusal as a failure for the content identifier, names the missing right, and keeps the record, so the content stays marked as pinned.
