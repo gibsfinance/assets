@@ -244,10 +244,25 @@ describe('main — raw logger (sequential)', () => {
     })
     vi.mocked(collectables).mockReturnValue({ a: provider } as never)
 
-    await main(['a'] as never, 'raw')
+    const result = await main(['a'] as never, 'raw')
 
     expect(provider.collect).toHaveBeenCalledTimes(1)
     expect(consoleErrorSpy).toHaveBeenCalled()
+    expect(result).toEqual({ failedProviders: ['a'] })
+  })
+
+  it('counts a provider that fails discovery and collection once', async () => {
+    const provider = createFakeCollector({
+      discover: async () => {
+        throw new Error('discover boom')
+      },
+      collect: async () => {
+        throw new Error('collect boom')
+      },
+    })
+    vi.mocked(collectables).mockReturnValue({ a: provider } as never)
+
+    expect(await main(['a'] as never, 'raw')).toEqual({ failedProviders: ['a'] })
   })
 
   it('logs and continues past a collect() failure', async () => {
@@ -402,10 +417,11 @@ describe('main — terminal logger (concurrent, default)', () => {
     })
     vi.mocked(collectables).mockReturnValue({ a: provider } as never)
 
-    await main(['a'] as never)
+    const result = await main(['a'] as never)
 
     expect(provider.collect).toHaveBeenCalledTimes(1)
     expect(failureLog).toHaveBeenCalled()
+    expect(result).toEqual({ failedProviders: ['a'] })
   })
 
   it('logs and continues past a collect() failure, marking the terminal row erred', async () => {

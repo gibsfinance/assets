@@ -124,6 +124,7 @@ const rawTwoPhase = async (
       const duration = ((Date.now() - startTime) / 1000).toFixed(1)
       console.error(`Discovery failed for ${provider} after ${duration}s:`, err)
       failureLog('discover error %o %o', provider, err)
+      failedProviders.push(provider)
     }
   }
 
@@ -182,7 +183,8 @@ const rawTwoPhase = async (
   }
   stopRefresh()
   console.log('\nAll providers completed!')
-  return failedProviders
+  // A provider that fails discovery and then collection is still one failed provider.
+  return [...new Set(failedProviders)]
 }
 
 /**
@@ -215,6 +217,7 @@ const terminalTwoPhase = async (
     } catch (err) {
       console.error(`[${provider}] discover failed:`, (err as Error).message)
       failureLog('discover error %o %o', provider, err)
+      failedProviders.push(provider)
     }
   })
 
@@ -269,5 +272,6 @@ const terminalTwoPhase = async (
 
   utils.terminalRow.complete()
   forceRerender()
-  return failedProviders
+  // A provider that fails discovery and then collection is still one failed provider.
+  return [...new Set(failedProviders)]
 }
