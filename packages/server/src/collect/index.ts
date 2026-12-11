@@ -11,6 +11,7 @@ import { syncDefaultOrder, startPeriodicRefresh } from '../db/sync-order'
 import { purgePlaceholderNetworkIcons, purgeUnreferencedPlaceholderImages } from '../db'
 import { withListPublication } from '../db/publication'
 import { getDrizzle } from '../db/drizzle'
+import type { CollectPassResult } from './pass-record'
 import { sql as dsql } from 'drizzle-orm'
 
 const DEFAULT_PROVIDER_CONCURRENCY = config.concurrency.providers
@@ -48,7 +49,7 @@ export const main = async (
   providers: Collectable[],
   logger = 'terminal',
   concurrency = DEFAULT_PROVIDER_CONCURRENCY,
-) => {
+): Promise<CollectPassResult> => {
   const c = collectables()
 
   // Merge in user-submitted list collectors
@@ -84,20 +85,22 @@ export const main = async (
   const manifests = new Map<string, DiscoveryManifest>()
 
   if (logger === 'raw') {
-    await rawTwoPhase(providers, c, manifests)
-  } else {
-    await terminalTwoPhase(providers, c, manifests, concurrency)
+    return { failedProviders: await rawTwoPhase(providers, c, manifests) }
   }
+  return { failedProviders: await terminalTwoPhase(providers, c, manifests, concurrency) }
 }
 
 /**
  * Two-phase orchestration with raw console logging (sequential, for debugging)
+ *
+ * @returns The providers whose collection threw.
  */
 const rawTwoPhase = async (
   providers: Collectable[],
   c: ReturnType<typeof collectables>,
   manifests: Map<string, DiscoveryManifest>,
-) => {
+): Promise<string[]> => {
+  const failedProviders: string[] = []
   // Phase 1: discover
   console.log(`Starting discovery for providers: ${providers.join(', ')}`)
   for (const provider of providers) {
@@ -161,6 +164,7 @@ const rawTwoPhase = async (
     } catch (err) {
       const duration = ((Date.now() - startTime) / 1000).toFixed(1)
       console.error(`Collector ${provider} failed after ${duration}s:`, err)
+      failedProviders.push(provider)
       failureLog('error %o %o', provider, err)
       failureLog('failed to collect', provider, (err as Error).message)
       if (provider.startsWith('user-')) {
@@ -178,6 +182,7 @@ const rawTwoPhase = async (
   }
   stopRefresh()
   console.log('\nAll providers completed!')
+  return failedProviders
 }
 
 /**
@@ -188,7 +193,8 @@ const terminalTwoPhase = async (
   c: ReturnType<typeof collectables>,
   manifests: Map<string, DiscoveryManifest>,
   concurrency: number,
-) => {
+): Promise<string[]> => {
+  const failedProviders: string[] = []
   const limit = promiseLimit<Collectable>(concurrency)
   utils.terminalRow.update({
     id: 'collect',
@@ -237,6 +243,7 @@ const terminalTwoPhase = async (
         }
       } catch (err) {
         console.error(`[${provider}] collection failed:`, (err as Error).message)
+        failedProviders.push(provider)
         failureLog('error %o %o', provider, err)
         utils.terminalRow.increment(terminalLogTypes.EROR, provider)
         failureLog('failed to collect', provider, (err as Error).message)
@@ -262,4 +269,5 @@ const terminalTwoPhase = async (
 
   utils.terminalRow.complete()
   forceRerender()
+  return failedProviders
 }

@@ -10,6 +10,8 @@ import { initializeImageStore } from '../image-store'
 import { isRefreshEnabled, refreshSubmodulesForProviders } from '../submodule-refresh'
 import { publishAfterCollection } from '../ipfs/after-collection'
 import { publishImagesWithSettings, publishListsWithSettings, publishingLock } from './ipfs-publishers'
+import { insertCollectPass } from '../db/collect-pass'
+import { intervalSecondsFrom, recordCollectPass, type CollectPassIpfs } from '../collect/pass-record'
 import _ from 'lodash'
 const { providers, logger, concurrency } = args.collect()
 
@@ -18,6 +20,11 @@ initializeImageStore()
 setDoesRender(logger === 'terminal')
 
 async function runCollect() {
+  const startedAt = new Date()
+  const intervalSeconds = intervalSecondsFrom(process.env['COLLECT_INTERVAL_SECONDS'])
+  let failedProviders: string[] = []
+  let crashed = false
+  let ipfs: CollectPassIpfs = { lists: null, images: null }
   const providerList = providers()
   console.log('collect config: %o', {
     providers: providerList,
@@ -38,9 +45,10 @@ async function runCollect() {
     }
     await db.migrate()
     await db.purgeExpiredCache().catch(_.noop)
-    await collect.main(providerList, logger, concurrency)
+    const passResult = await collect.main(providerList, logger, concurrency)
+    failedProviders = passResult.failedProviders
     // Publishing never throws; a failure is logged and the next pass runs as usual.
-    await publishAfterCollection({
+    ipfs = await publishAfterCollection({
       environment: process.env,
       log: console.log,
       publishLists: (settings) => publishListsWithSettings({ settings, dryRun: false, concurrency: 1 }),
@@ -48,8 +56,13 @@ async function runCollect() {
       publishingLock,
     })
   } catch (err) {
+    crashed = true
     console.error('Collection failed:', err)
   } finally {
+    await recordCollectPass(
+      { startedAt, endedAt: new Date(), intervalSeconds, failedProviders, crashed, ipfs },
+      { write: insertCollectPass, log: console.log },
+    )
     memory.stop()
     memory.reportNow()
     await cleanup()

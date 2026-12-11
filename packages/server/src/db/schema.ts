@@ -15,6 +15,7 @@ import {
   customType,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
+import type { CollectPassIpfs } from '../collect/pass-record'
 
 // ---------------------------------------------------------------------------
 // Custom types for PostgreSQL extensions
@@ -812,4 +813,28 @@ export const listIpfsSnapshot = pgTable(
     unique('list_ipfs_snapshot_list_sha256_unique').on(table.listId, table.sha256),
     index('list_ipfs_snapshot_list_id_index').on(table.listId, table.publishedAt),
   ],
+)
+
+/**
+ * One row per collection pass, written when the pass ends (`collect/pass-record.ts`). `failed_providers`
+ * names the providers whose collection threw. `crashed` says the pass stopped before every provider ran.
+ * `interval_seconds` is the pause the pass was set to, or null when it was not set. `ipfs` holds each
+ * publishing step's outcome: null when the step did not run, `"failed"` when it threw, else the failure
+ * count it reported.
+ */
+export const collectPass = pgTable(
+  'collect_pass',
+  {
+    id: bigint({ mode: 'number' }).generatedAlwaysAsIdentity().primaryKey(),
+    startedAt: timestamp('started_at', { precision: 3, withTimezone: true, mode: 'date' }).notNull(),
+    endedAt: timestamp('ended_at', { precision: 3, withTimezone: true, mode: 'date' }).notNull(),
+    intervalSeconds: integer('interval_seconds'),
+    failedProviders: text('failed_providers')
+      .array()
+      .default(sql`'{}'`)
+      .notNull(),
+    crashed: boolean().default(false).notNull(),
+    ipfs: jsonb().$type<CollectPassIpfs>().notNull(),
+  },
+  (table) => [index('collect_pass_ended_at_index').on(table.endedAt)],
 )

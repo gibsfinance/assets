@@ -5,6 +5,8 @@ import { authorizedRefresh, REFRESH_CACHE_CONTROL, type RefreshQuery } from '../
 import config from '../../../config'
 import { fromCAIP2 } from '../../chain-id'
 import * as db from '../../db'
+import { latestCollectPass } from '../../db/collect-pass'
+import { collectionStatusOf } from '../../collect/pass-record'
 
 export const router = Router() as Router
 
@@ -20,6 +22,23 @@ type Result = {
 export const getStats = cacheResult<Result[]>(async () => {
   return db.getTokenCountsByChain()
 })
+
+/**
+ * The latest collection pass, and whether the next one is overdue. Served `no-store` because it is a
+ * reading of the moment. 404 until a pass has been recorded.
+ */
+router.get(
+  '/collection',
+  nextOnError(async (_req, res) => {
+    res.set('cache-control', 'no-store')
+    const pass = await latestCollectPass()
+    if (!pass) {
+      res.status(404).send({ message: 'No collection pass has been recorded yet.' })
+      return
+    }
+    res.send(collectionStatusOf(pass, new Date()))
+  }),
+)
 
 router.get(
   '/',
