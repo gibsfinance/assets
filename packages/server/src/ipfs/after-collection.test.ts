@@ -60,7 +60,7 @@ describe('publishAfterCollection', () => {
         throw new Error('database is down')
       }),
     })
-    await expect(publishAfterCollection(options)).resolves.toBeUndefined()
+    await expect(publishAfterCollection(options)).resolves.toEqual({ lists: 'failed', images: 0 })
     expect(options.publishImages).toHaveBeenCalled()
     expect(logged[0]).toBe('ipfs publish-lists failed, the collection pass is unaffected: database is down')
   })
@@ -126,8 +126,38 @@ describe('publishAfterCollection', () => {
         },
       },
     })
-    await expect(publishAfterCollection(options)).resolves.toBeUndefined()
+    await expect(publishAfterCollection(options)).resolves.toEqual({ lists: 'failed', images: 'failed' })
     expect(options.publishLists).not.toHaveBeenCalled()
     expect(logged).toEqual(['ipfs publishing skipped, the collection pass is unaffected: database is down'])
+  })
+
+  it('reports each step as the count of failures it returned', async () => {
+    const failure = { target: 'list-1', message: 'pin refused' }
+    const { options } = build(WITH_TOKEN, {
+      publishLists: vi.fn(async () => ({ ...listSummary, failures: [failure] }) as never),
+      publishImages: vi.fn(async () => ({ ...imageSummary, failures: [failure, failure] }) as never),
+    })
+    await expect(publishAfterCollection(options)).resolves.toEqual({ lists: 1, images: 2 })
+  })
+
+  it('reports no outcome when no token is configured', async () => {
+    const { options } = build({})
+    await expect(publishAfterCollection(options)).resolves.toEqual({ lists: null, images: null })
+  })
+
+  it('reports no outcome when another run holds the lock', async () => {
+    const { options } = build(WITH_TOKEN, { publishingLock: heldPublishingLock })
+    await expect(publishAfterCollection(options)).resolves.toEqual({ lists: null, images: null })
+  })
+
+  it('reports both steps as failed when the settings cannot be read', async () => {
+    const environment: Record<string, string | undefined> = { IPFS_PUBLISH_PINATA_TOKEN: 'token' }
+    Object.defineProperty(environment, 'IPFS_PUBLIC_BASE_URL', {
+      get: () => {
+        throw new Error('the environment is unreadable')
+      },
+    })
+    const { options } = build(environment)
+    await expect(publishAfterCollection(options)).resolves.toEqual({ lists: 'failed', images: 'failed' })
   })
 })

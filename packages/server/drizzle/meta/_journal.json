@@ -190,6 +190,13 @@
       "when": 1796095246661,
       "tag": "0026_ipfs_content_type",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796966921701,
+      "tag": "0027_collect_pass",
+      "breakpoints": true
     }
   ]
 }

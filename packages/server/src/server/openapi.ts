@@ -472,6 +472,44 @@ export const openapi = {
         },
       },
     },
+    '/stats/collection': {
+      get: {
+        tags: ['Networks & Stats'],
+        summary: 'Latest collection pass, and whether the next one is overdue',
+        'x-example': '/stats/collection',
+        responses: {
+          '200': {
+            description:
+              'The latest finished pass. `overdue` is null when the pass recorded no interval. `ipfs.lists` and `ipfs.images` are null (the step did not run), "failed" (the step threw), or the failure count it reported. Error text is never included.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    startedAt: { type: 'string', format: 'date-time' },
+                    endedAt: { type: 'string', format: 'date-time' },
+                    intervalSeconds: { type: ['integer', 'null'] },
+                    overdue: { type: ['boolean', 'null'] },
+                    crashed: { type: 'boolean' },
+                    failedProviders: { type: 'array', items: { type: 'string' } },
+                    ipfs: {
+                      type: 'object',
+                      properties: {
+                        lists: { oneOf: [{ type: 'null' }, { type: 'string', enum: ['failed'] }, { type: 'integer' }] },
+                        images: {
+                          oneOf: [{ type: 'null' }, { type: 'string', enum: ['failed'] }, { type: 'integer' }],
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '404': { description: 'No collection pass has been recorded yet.' },
+        },
+      },
+    },
     '/list/': {
       get: {
         tags: ['Token Endpoints'],

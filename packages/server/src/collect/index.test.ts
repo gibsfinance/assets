@@ -258,10 +258,12 @@ describe('main — raw logger (sequential)', () => {
     })
     vi.mocked(collectables).mockReturnValue({ a: provider } as never)
 
-    await main(['a'] as never, 'raw')
+    const result = await main(['a'] as never, 'raw')
 
     expect(consoleErrorSpy).toHaveBeenCalled()
     expect(failureLog).toHaveBeenCalled()
+    // The pass record reads this to report the failure.
+    expect(result).toEqual({ failedProviders: ['a'] })
   })
 
   it('marks a user-submitted list successful after it collects cleanly', async () => {
@@ -414,9 +416,10 @@ describe('main — terminal logger (concurrent, default)', () => {
     })
     vi.mocked(collectables).mockReturnValue({ a: provider } as never)
 
-    await main(['a'] as never)
+    const result = await main(['a'] as never)
 
     expect(utils.terminalRow.increment).toHaveBeenCalledWith('eror', 'a')
+    expect(result).toEqual({ failedProviders: ['a'] })
   })
 
   it('marks a user-submitted list successful after it collects cleanly', async () => {

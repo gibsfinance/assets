@@ -18,6 +18,8 @@
  * way to learn your deploy worked.
  */
 
+import { createHash } from 'node:crypto'
+
 const fallbackTarget = 'https://staging.gib.show'
 const argument = process.argv[2]
 const configured = process.env['BASE_URL']
@@ -317,6 +319,108 @@ await probe('unknown route', '/no-such-route-xyz', { expect: [404] })
 await probe('empty search', '/list/search?q=', { expect: [400] })
 await probe('merged without a chain', '/list/merged/default', {
   expect: [400],
+})
+
+// Consistency: endpoints that describe the same data must agree. Each probe above passes alone even when
+// two endpoints disagree, which is how a sprite answered 0 tokens for a list serving 100 (2026-12-10).
+
+async function check(label, run) {
+  const started = Date.now()
+  try {
+    const note = await run()
+    results.push({
+      ok: !note,
+      label,
+      status: note ? 'FAIL' : 'ok',
+      type: '',
+      bytes: 0,
+      ms: Date.now() - started,
+      note: note || '',
+    })
+  } catch (error) {
+    results.push({
+      ok: false,
+      label,
+      status: 'ERR',
+      type: '',
+      bytes: 0,
+      ms: Date.now() - started,
+      note: error.message,
+    })
+  }
+}
+
+const fresh = (address) => `${address}${address.includes('?') ? '&' : '?'}smoke=${Math.random().toString(36).slice(2)}`
+const getJson = async (path) => {
+  const response = await fetch(fresh(`${BASE_URL}${path}`))
+  if (!response.ok) throw new Error(`${path} answered ${response.status}`)
+  return response.json()
+}
+
+// The sprite places every token that has a logo, up to its limit. Lists versioned by membership are the
+// ones that broke, so keep one in the sample.
+const SPRITE_DEFAULT_LIMIT = 500
+for (const list of ['piteas/exchange', 'coingecko-top-tokens/top-tokens-1', 'jupiter/top-organic-24h']) {
+  await check(`sprite/list ${list.split('/')[1]}`.slice(0, 23), async () => {
+    const [served, sprite] = await Promise.all([getJson(`/list/${list}`), getJson(`/sprite/${list}`)])
+    const withLogo = served.tokens.filter((token) => token.logoURI).length
+    const expected = Math.min(withLogo, SPRITE_DEFAULT_LIMIT)
+    if (expected === 0) return `${list} serves no token with a logo`
+    return sprite.count === expected ? '' : `${list}: sprite count ${sprite.count}, list has ${expected}`
+  })
+}
+
+await check('list logos resolve', async () => {
+  const served = await getJson('/list/coingecko-top-tokens/top-tokens-1')
+  const sample = served.tokens
+    .map((token) => token.logoURI)
+    .filter(Boolean)
+    .slice(0, 8)
+  const answers = await Promise.all(
+    sample.map(async (address) => {
+      const response = await fetch(fresh(address))
+      await response.arrayBuffer()
+      const type = response.headers.get('content-type') || ''
+      return response.status === 200 && type.startsWith('image/') ? null : `${address} ${response.status} ${type}`
+    }),
+  )
+  const broken = answers.filter(Boolean)
+  return broken.length ? `${broken.length}/${sample.length} broken: ${broken[0]}` : ''
+})
+
+await check('ipfs snapshot digest', async () => {
+  const index = await getJson('/list/coingecko-top-tokens/top-tokens-1/ipfs')
+  const response = await fetch(fresh(`${BASE_URL}/ipfs/${index.cid}`))
+  if (response.status !== 200) return `/ipfs/${index.cid} answered ${response.status}`
+  const digest = createHash('sha256')
+    .update(Buffer.from(await response.arrayBuffer()))
+    .digest('hex')
+  return digest === index.sha256 ? '' : `served bytes hash to ${digest}, index says ${index.sha256}`
+})
+
+await check('search ranks USDC', async () => {
+  const { tokens } = await getJson('/list/search?q=usdc')
+  const first = tokens[0]
+  if (!first) return 'no results'
+  const ok = first.chainId === 1 && first.address.toLowerCase() === USDC.toLowerCase()
+  return ok ? '' : `first result is ${first.symbol} on chain ${first.chainId} (${first.address})`
+})
+
+// The collector's last pass. Failures there used to show only in container logs: image publishing to IPFS
+// and omnibridge failed on every pass for weeks unnoticed. A user-submitted list (`user-*`) is left out,
+// because a dead list somebody else owns is not something a deploy can fix.
+await check('last collection pass', async () => {
+  const pass = await getJson('/stats/collection')
+  const problems = []
+  if (pass.crashed) problems.push('crashed')
+  if (pass.overdue === null) problems.push('no interval recorded')
+  if (pass.overdue === true) problems.push(`overdue since ${pass.endedAt}`)
+  const failed = pass.failedProviders.filter((key) => !key.startsWith('user-'))
+  if (failed.length) problems.push(`failed: ${failed.join(' ')}`)
+  for (const [step, outcome] of Object.entries(pass.ipfs)) {
+    if (outcome === 'failed' || outcome > 0) problems.push(`ipfs ${step}: ${outcome}`)
+  }
+  return problems.join('; ')
 })
 
 const pad = (value, width) => String(value).padEnd(width)
