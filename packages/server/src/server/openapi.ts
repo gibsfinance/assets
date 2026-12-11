@@ -723,7 +723,7 @@ export const openapi = {
         tags: ['Token Endpoints'],
         summary: 'Where a token list can be read on IPFS',
         description:
-          'Names the newest pinned IPFS snapshot of a list, its ipfs:// address, public gateway addresses, and the older snapshots still pinned. The `notice` field names the pinned NOTICE file that lists the source and licence of every published logo, or is null when none is pinned. A list that was never published to IPFS is a 404.',
+          'Names the newest pinned IPFS snapshot of a list, its ipfs:// address, public gateway addresses, and the two newest older pinned snapshots (`previous`). The `notice` field names the pinned NOTICE file that lists the source and licence of every published logo, or is null when none is pinned. A list that was never published to IPFS is a 404.',
         'x-example': '/list/pulsex/extended/ipfs',
         parameters: [PROVIDER_KEY_PARAM, LIST_KEY_PARAM],
         responses: {

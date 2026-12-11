@@ -42,6 +42,15 @@ describe('buildListIpfsIndex', () => {
     })
   })
 
+  it('lists only the two newest older snapshots, however many are pinned', () => {
+    const index = buildListIpfsIndex(
+      [1, 2, 3, 4, 5].map((day) => row({ cid: `cid-${day}`, sha256: String(day).repeat(64), publishedAtMs: day })),
+      BASE,
+    )
+    expect(index?.cid).toBe('cid-5')
+    expect(index?.previous.map((entry) => entry.cid)).toEqual(['cid-4', 'cid-3'])
+  })
+
   it('leaves out unpinned snapshots', () => {
     const index = buildListIpfsIndex(
       [row({ cid: 'cid-gone', publishedAtMs: Date.UTC(2026, 10, 9), unpinnedAtMs: Date.UTC(2026, 10, 10) })],

@@ -7,7 +7,7 @@
  * pool and the terminal renderer, which a module that only serves a request must not do before it
  * is asked.
  */
-import { and, asc, eq, isNotNull, notExists, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, isNotNull, notExists, sql } from 'drizzle-orm'
 import type { DrizzleDB } from '../db/drizzle'
 import * as s from '../db/schema'
 import { textEqualsAny } from '../db/text-any'
@@ -51,7 +51,7 @@ export type PublishDatabase = PublishRepository & {
   findPublishedObject: (cid: string) => Promise<PublishedObject | null>
   /** Every row of one kind, in no particular order. */
   listPublishedObjects: (kind: string) => Promise<PublishedObjectRow[]>
-  /** The pinned notice, or null when none is pinned. */
+  /** The newest pinned notice (by `published_at`, then CID), or null when none is pinned. */
   currentNotice: () => Promise<PublishedObjectRow | null>
   /** Records a pinned object. A row with the same CID is left as it is. */
   recordPublishedObject: (row: RecordedObject) => Promise<void>
@@ -161,12 +161,6 @@ export function createPublishRepository(options: PublishRepositoryOptions = {}):
     return rows.map(toStoredSnapshot)
   }
 
-  const allSnapshots = async (): Promise<StoredSnapshot[]> => {
-    const database = await handle()
-    const rows = await database.select(snapshotColumns).from(s.listIpfsSnapshot)
-    return rows.map(toStoredSnapshot)
-  }
-
   const publishedColumns = {
     cid: s.ipfsPublished.cid,
     sha256: s.ipfsPublished.sha256,
@@ -185,6 +179,7 @@ export function createPublishRepository(options: PublishRepositoryOptions = {}):
       .select(publishedColumns)
       .from(s.ipfsPublished)
       .where(eq(s.ipfsPublished.kind, NOTICE_KIND))
+      .orderBy(desc(s.ipfsPublished.publishedAt), asc(s.ipfsPublished.cid))
       .limit(1)
     return row ?? null
   }
@@ -269,14 +264,6 @@ export function createPublishRepository(options: PublishRepositoryOptions = {}):
       })
   }
 
-  const markUnpinned = async (snapshot: { listId: string; sha256: string; unpinnedAtMs: number }): Promise<void> => {
-    const database = await handle()
-    await database
-      .update(s.listIpfsSnapshot)
-      .set({ unpinnedAt: new Date(snapshot.unpinnedAtMs) })
-      .where(and(eq(s.listIpfsSnapshot.listId, snapshot.listId), eq(s.listIpfsSnapshot.sha256, snapshot.sha256)))
-  }
-
   const findPublishedObject = async (cid: string): Promise<PublishedObject | null> => {
     const database = await handle()
     const [row] = await database
@@ -296,9 +283,7 @@ export function createPublishRepository(options: PublishRepositoryOptions = {}):
     currentList,
     listTokens,
     snapshotsOfList,
-    allSnapshots,
     recordSnapshot,
-    markUnpinned,
     findPublishedObject,
     listPublishedObjects,
     currentNotice,

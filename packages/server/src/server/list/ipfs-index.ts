@@ -3,7 +3,7 @@
  * `GET /list/:providerKey/:listKey/ipfs`: where a list's newest pinned snapshot can be read.
  *
  * The answer names the newest snapshot that is still pinned, its `ipfs://` address, public gateway
- * addresses, and the pinned snapshots before it. A list that has never been published to IPFS is 404.
+ * addresses, and the two pinned snapshots before it. A list that has never been published to IPFS is 404.
  */
 import type { RequestHandler } from 'express'
 import createError from 'http-errors'
@@ -29,6 +29,12 @@ export type ListIpfsIndex = {
   /** The pinned NOTICE file that names the sources of the published logos, or null when none is pinned. */
   notice: { cid: string; uri: string } | null
 }
+
+/**
+ * How many older snapshots the index lists. Snapshots are never unpinned now, so without this cap the
+ * list would grow by a few entries every day.
+ */
+export const LISTED_PREVIOUS_SNAPSHOTS = 2
 
 /** Public gateways that serve any CID, in the order a reader should try them. */
 export const PUBLIC_IPFS_GATEWAYS = ['https://ipfs.io/ipfs/', 'https://dweb.link/ipfs/'] as const
@@ -69,7 +75,9 @@ export const buildListIpfsIndex = (
     uri: `ipfs://${newest.cid}`,
     gateways: gatewayAddressesFor(publicBaseUrl, newest.cid),
     publishedAt: new Date(newest.publishedAtMs).toISOString(),
-    previous: older.map((row) => ({ cid: row.cid, publishedAt: new Date(row.publishedAtMs).toISOString() })),
+    previous: older
+      .slice(0, LISTED_PREVIOUS_SNAPSHOTS)
+      .map((row) => ({ cid: row.cid, publishedAt: new Date(row.publishedAtMs).toISOString() })),
     notice: notice === null ? null : { cid: notice.cid, uri: `ipfs://${notice.cid}` },
   }
 }

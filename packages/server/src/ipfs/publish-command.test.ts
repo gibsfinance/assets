@@ -34,7 +34,6 @@ const emptySummary = (overrides: Partial<PublishListsSummary> = {}): PublishList
   listsConsidered: 0,
   alreadyPublished: 0,
   newSnapshots: 0,
-  unpinnedSnapshots: 0,
   failures: [],
   ...overrides,
 })
@@ -156,7 +155,7 @@ describe('publish-images and unpin-orphans commands', () => {
     alreadyPublished: 0,
     newImages: 0,
     failures: [],
-    notice: { outcome: 'none', cid: null, sha256: null, releasedPrevious: 0, failures: [] },
+    notice: { outcome: 'none', cid: null, sha256: null, failures: [] },
   }
 
   it('reads --limit and runs publish-images with the limit', async () => {
@@ -271,7 +270,6 @@ describe('runIpfsCommand publishing lock', () => {
     listsConsidered: 0,
     alreadyPublished: 0,
     newSnapshots: 0,
-    unpinnedSnapshots: 0,
     failures: [],
   }
 

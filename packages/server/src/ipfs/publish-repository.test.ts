@@ -86,8 +86,6 @@ describe('createPublishRepository reads', () => {
         unpinnedAtMs: when.getTime(),
       },
     ])
-    harness.queueResult([])
-    expect(await repository.allSnapshots()).toEqual([])
   })
 
   it('finds the bytes behind a CID, or nothing', async () => {
@@ -120,15 +118,6 @@ describe('createPublishRepository writes', () => {
     expect(Object.keys(conflict.set).sort()).toEqual(['cid', 'publishedAt', 'unpinnedAt'])
     expect(conflict.set.unpinnedAt).toBeNull()
   })
-
-  it('marks one snapshot as unpinned at a given time', async () => {
-    harness.queueResult([])
-    await repository.markUnpinned({ listId: 'list-a', sha256: 'a'.repeat(64), unpinnedAtMs: 5_000 })
-    const update = harness.queries.find((query) => query.root === 'update')!
-    const set = update.steps.find((step) => step.method === 'set')!.args[0] as { unpinnedAt: Date }
-    expect(set.unpinnedAt.getTime()).toBe(5_000)
-    expect(renderSql(update.steps.find((step) => step.method === 'where')!.args[0])).toContain('"list_ipfs_snapshot"')
-  })
 })
 
 describe('createPublishRepository defaults', () => {
@@ -155,6 +144,18 @@ describe('createPublishRepository object and notice methods', () => {
     expect(await repository.currentNotice()).toMatchObject({ cid: 'cid-n' })
     harness.queueResult([])
     expect(await repository.currentNotice()).toBeNull()
+  })
+
+  it('asks for the newest notice first, with the CID as a fixed tie-break, and one row', async () => {
+    harness.queueResult([])
+    await repository.currentNotice()
+    const lookup = harness.queries.filter((query) => query.root === 'select').at(-1)!
+    const order = lookup.steps
+      .find((step) => step.method === 'orderBy')!
+      .args.map((term) => renderSql(term))
+      .join(', ')
+    expect(order).toBe('"ipfs_published"."published_at" desc, "ipfs_published"."cid" asc')
+    expect(lookup.steps.find((step) => step.method === 'limit')!.args[0]).toBe(1)
   })
 
   it('records an object and forgets one', async () => {
