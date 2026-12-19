@@ -26,11 +26,13 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      // CI names the runner's own Chrome, because browser downloads stall there (see vitest.browser.config.ts).
+      use: { ...devices['Desktop Chrome'], channel: process.env.PLAYWRIGHT_CHROME_CHANNEL },
     },
   ],
 
-  webServer: process.env.CI
+  // BASE_URL names an interface that is already running, such as a deployed one.
+  webServer: process.env.BASE_URL
     ? undefined
     : {
         command: `PUBLIC_BASE_URL=https://staging.gib.show npx vite --port ${E2E_PORT} --strictPort`,

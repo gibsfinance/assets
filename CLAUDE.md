@@ -44,6 +44,11 @@ yarn workspace docs dev              # dev server with live reload
 yarn workspace docs build            # static site into packages/docs/dist
 yarn workspace docs run vitest run --coverage   # the build scripts, at 100%
 
+# Interface user journeys (Playwright): find a token, copy code, share a link, import a list.
+# Runs this interface against the staging API; CI runs it in the browser-test job.
+yarn workspace ui run test:journeys
+BASE_URL=https://gib.show yarn workspace ui run test:journeys   # a deployed interface
+
 # Lint — each workspace runs its own, from its own directory. CI runs both.
 cd packages/server && yarn lint
 cd packages/ui && yarn lint

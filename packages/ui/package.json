@@ -16,6 +16,7 @@
     "test:browser": "vitest run --config vitest.browser.config.ts",
     "test:all": "yarn run test && yarn run test:browser",
     "test:e2e": "playwright test",
+    "test:journeys": "playwright test user-journeys",
     "test:e2e:update": "playwright test --update-snapshots",
     "storybook": "storybook dev --port 6006",
     "build:storybook": "storybook build --output-dir storybook-static --disable-telemetry"
