@@ -29,7 +29,8 @@ test('find a token by network and search', async ({ page }) => {
     .getByPlaceholder(/^Search [\d,]+ tokens/)
     .filter({ visible: true })
     .fill(USDC)
-  await page.getByText('USD Coin', { exact: true }).click()
+  // By address: several tokens are named USD Coin, and they show until the search settles.
+  await page.getByText('0xa0b8...eb48', { exact: true }).filter({ visible: true }).click()
 
   await expect(page).toHaveURL(new RegExp(`chain=eip155-1&token=${USDC}`, 'i'))
   await expectPreviewOfUsdc(page)
