@@ -4,13 +4,17 @@
  * overdue. A pass that failed used to show only in container logs; this puts it in `collect_pass`.
  *
  * Writing the record never fails a pass. A write that throws is logged once and the pass carries on.
- * The record holds provider keys, times and counts only. Error messages and URLs never reach it,
+ * The record holds provider keys, times, counts and fixed reason words only. Error messages and URLs never reach it,
  * because RPC error text can carry an address with an API key in its path.
  */
 import type { IpfsStepOutcome } from '../ipfs/after-collection'
+import type { FailureReason } from './failure-reason'
 
 /** The IPFS outcome of each publishing step, as stored and as served. */
 export type CollectPassIpfs = { lists: IpfsStepOutcome; images: IpfsStepOutcome }
+
+/** Why each failed provider failed, by provider key. Fixed words only, never error text. */
+export type FailureReasons = Record<string, FailureReason>
 
 /** What one pass knows when it ends. */
 export type CollectPassRecord = {
@@ -19,13 +23,15 @@ export type CollectPassRecord = {
   /** The pause after a pass, from `COLLECT_INTERVAL_SECONDS`, or null when that is not set. */
   intervalSeconds: number | null
   failedProviders: string[]
+  /** Why each failed provider failed, by provider key. */
+  failureReasons: FailureReasons
   /** True when the pass stopped before every provider ran. */
   crashed: boolean
   ipfs: CollectPassIpfs
 }
 
-/** What `collect.main` reports: the providers whose collection threw. */
-export type CollectPassResult = { failedProviders: string[] }
+/** What `collect.main` reports: the providers whose collection threw, and why. */
+export type CollectPassResult = { failedProviders: string[]; failureReasons: FailureReasons }
 
 /** The least slack after the next run was due before a pass counts as overdue. It covers the next pass's own run time. */
 export const COLLECTION_OVERDUE_MARGIN_MS = 60 * 60 * 1000
@@ -64,6 +70,7 @@ export const collectionStatusOf = (
     endedAt: Date
     intervalSeconds: number | null
     failedProviders: string[]
+    failureReasons: FailureReasons
     crashed: boolean
     ipfs: CollectPassIpfs
   },
@@ -75,6 +82,7 @@ export const collectionStatusOf = (
   overdue: isCollectionOverdue(pass, now),
   crashed: pass.crashed,
   failedProviders: pass.failedProviders,
+  failureReasons: pass.failureReasons,
   ipfs: pass.ipfs,
 })
 

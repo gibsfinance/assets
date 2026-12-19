@@ -248,7 +248,7 @@ describe('main — raw logger (sequential)', () => {
 
     expect(provider.collect).toHaveBeenCalledTimes(1)
     expect(consoleErrorSpy).toHaveBeenCalled()
-    expect(result).toEqual({ failedProviders: ['a'] })
+    expect(result).toEqual({ failedProviders: ['a'], failureReasons: { a: 'other' } })
   })
 
   it('counts a provider that fails discovery and collection once', async () => {
@@ -262,7 +262,21 @@ describe('main — raw logger (sequential)', () => {
     })
     vi.mocked(collectables).mockReturnValue({ a: provider } as never)
 
-    expect(await main(['a'] as never, 'raw')).toEqual({ failedProviders: ['a'] })
+    expect(await main(['a'] as never, 'raw')).toEqual({ failedProviders: ['a'], failureReasons: { a: 'other' } })
+  })
+
+  it('names a submitted list that failed, but not why', async () => {
+    const provider = createFakeCollector({
+      collect: async () => {
+        throw new Error('HTTP 404')
+      },
+    })
+    vi.mocked(collectables).mockReturnValue({ 'user-a': provider, b: provider } as never)
+
+    expect(await main(['user-a', 'b'] as never, 'raw')).toEqual({
+      failedProviders: ['user-a', 'b'],
+      failureReasons: { b: 'http 404' },
+    })
   })
 
   it('logs and continues past a collect() failure', async () => {
@@ -278,7 +292,7 @@ describe('main — raw logger (sequential)', () => {
     expect(consoleErrorSpy).toHaveBeenCalled()
     expect(failureLog).toHaveBeenCalled()
     // The pass record reads this to report the failure.
-    expect(result).toEqual({ failedProviders: ['a'] })
+    expect(result).toEqual({ failedProviders: ['a'], failureReasons: { a: 'other' } })
   })
 
   it('marks a user-submitted list successful after it collects cleanly', async () => {
@@ -421,7 +435,7 @@ describe('main — terminal logger (concurrent, default)', () => {
 
     expect(provider.collect).toHaveBeenCalledTimes(1)
     expect(failureLog).toHaveBeenCalled()
-    expect(result).toEqual({ failedProviders: ['a'] })
+    expect(result).toEqual({ failedProviders: ['a'], failureReasons: { a: 'other' } })
   })
 
   it('logs and continues past a collect() failure, marking the terminal row erred', async () => {
@@ -435,7 +449,7 @@ describe('main — terminal logger (concurrent, default)', () => {
     const result = await main(['a'] as never)
 
     expect(utils.terminalRow.increment).toHaveBeenCalledWith('eror', 'a')
-    expect(result).toEqual({ failedProviders: ['a'] })
+    expect(result).toEqual({ failedProviders: ['a'], failureReasons: { a: 'other' } })
   })
 
   it('marks a user-submitted list successful after it collects cleanly', async () => {

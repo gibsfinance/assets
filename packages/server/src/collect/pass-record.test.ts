@@ -18,6 +18,7 @@ const record: CollectPassRecord = {
   endedAt: ENDED,
   intervalSeconds: 21600,
   failedProviders: ['omnibridge'],
+  failureReasons: { omnibridge: 'rpc' as const },
   crashed: false,
   ipfs: { lists: 0, images: 'failed' },
 }
@@ -78,6 +79,7 @@ describe('collectionStatusOf', () => {
       overdue: true,
       crashed: false,
       failedProviders: ['omnibridge'],
+      failureReasons: { omnibridge: 'rpc' as const },
       ipfs: { lists: 0, images: 'failed' },
     })
   })

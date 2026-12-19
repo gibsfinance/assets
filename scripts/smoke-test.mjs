@@ -416,7 +416,9 @@ await check('last collection pass', async () => {
   if (pass.overdue === null) problems.push('no interval recorded')
   if (pass.overdue === true) problems.push(`overdue since ${pass.endedAt}`)
   const failed = pass.failedProviders.filter((key) => !key.startsWith('user-'))
-  if (failed.length) problems.push(`failed: ${failed.join(' ')}`)
+  if (failed.length) {
+    problems.push(`failed: ${failed.map((key) => `${key} (${pass.failureReasons?.[key] ?? 'no reason recorded'})`).join(', ')}`)
+  }
   for (const [step, outcome] of Object.entries(pass.ipfs)) {
     if (outcome === 'failed' || outcome > 0) problems.push(`ipfs ${step}: ${outcome}`)
   }

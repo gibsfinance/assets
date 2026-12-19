@@ -11,7 +11,12 @@ import { isRefreshEnabled, refreshSubmodulesForProviders } from '../submodule-re
 import { publishAfterCollection } from '../ipfs/after-collection'
 import { publishImagesWithSettings, publishListsWithSettings, publishingLock } from './ipfs-publishers'
 import { insertCollectPass } from '../db/collect-pass'
-import { intervalSecondsFrom, recordCollectPass, type CollectPassIpfs } from '../collect/pass-record'
+import {
+  intervalSecondsFrom,
+  recordCollectPass,
+  type CollectPassIpfs,
+  type CollectPassResult,
+} from '../collect/pass-record'
 import _ from 'lodash'
 const { providers, logger, concurrency } = args.collect()
 
@@ -22,7 +27,7 @@ setDoesRender(logger === 'terminal')
 async function runCollect() {
   const startedAt = new Date()
   const intervalSeconds = intervalSecondsFrom(process.env['COLLECT_INTERVAL_SECONDS'])
-  let failedProviders: string[] = []
+  let passResult: CollectPassResult = { failedProviders: [], failureReasons: {} }
   let crashed = false
   let ipfs: CollectPassIpfs = { lists: null, images: null }
   const providerList = providers()
@@ -45,8 +50,7 @@ async function runCollect() {
     }
     await db.migrate()
     await db.purgeExpiredCache().catch(_.noop)
-    const passResult = await collect.main(providerList, logger, concurrency)
-    failedProviders = passResult.failedProviders
+    passResult = await collect.main(providerList, logger, concurrency)
     // Publishing never throws; a failure is logged and the next pass runs as usual.
     ipfs = await publishAfterCollection({
       environment: process.env,
@@ -60,7 +64,7 @@ async function runCollect() {
     console.error('Collection failed:', err)
   } finally {
     await recordCollectPass(
-      { startedAt, endedAt: new Date(), intervalSeconds, failedProviders, crashed, ipfs },
+      { startedAt, endedAt: new Date(), intervalSeconds, ...passResult, crashed, ipfs },
       { write: insertCollectPass, log: console.log },
     )
     memory.stop()

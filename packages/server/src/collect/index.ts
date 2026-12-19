@@ -12,9 +12,22 @@ import { purgePlaceholderNetworkIcons, purgeUnreferencedPlaceholderImages } from
 import { withListPublication } from '../db/publication'
 import { getDrizzle } from '../db/drizzle'
 import type { CollectPassResult } from './pass-record'
+import { type FailureReason, failureReasonOf } from './failure-reason'
 import { sql as dsql } from 'drizzle-orm'
 
 const DEFAULT_PROVIDER_CONCURRENCY = config.concurrency.providers
+
+/** Why each failed provider failed. One that fails discovery and then collection keeps the later reason. */
+type ProviderFailures = Map<string, FailureReason>
+
+/**
+ * The pass result, as published. A submitted list (`user-*`) keeps its failure but not the reason: a stranger
+ * chose that address, and the reason would tell them what this server can reach.
+ */
+const passResultOf = (failures: ProviderFailures): CollectPassResult => ({
+  failedProviders: [...failures.keys()],
+  failureReasons: Object.fromEntries([...failures].filter(([provider]) => !provider.startsWith('user-'))),
+})
 
 const checkOutstandingConnections = async (provider: string) => {
   const db = getDrizzle()
@@ -85,22 +98,22 @@ export const main = async (
   const manifests = new Map<string, DiscoveryManifest>()
 
   if (logger === 'raw') {
-    return { failedProviders: await rawTwoPhase(providers, c, manifests) }
+    return rawTwoPhase(providers, c, manifests)
   }
-  return { failedProviders: await terminalTwoPhase(providers, c, manifests, concurrency) }
+  return terminalTwoPhase(providers, c, manifests, concurrency)
 }
 
 /**
  * Two-phase orchestration with raw console logging (sequential, for debugging)
  *
- * @returns The providers whose collection threw.
+ * @returns The providers whose collection threw, and why.
  */
 const rawTwoPhase = async (
   providers: Collectable[],
   c: ReturnType<typeof collectables>,
   manifests: Map<string, DiscoveryManifest>,
-): Promise<string[]> => {
-  const failedProviders: string[] = []
+): Promise<CollectPassResult> => {
+  const failures: ProviderFailures = new Map()
   // Phase 1: discover
   console.log(`Starting discovery for providers: ${providers.join(', ')}`)
   for (const provider of providers) {
@@ -124,7 +137,7 @@ const rawTwoPhase = async (
       const duration = ((Date.now() - startTime) / 1000).toFixed(1)
       console.error(`Discovery failed for ${provider} after ${duration}s:`, err)
       failureLog('discover error %o %o', provider, err)
-      failedProviders.push(provider)
+      failures.set(provider, failureReasonOf(err))
     }
   }
 
@@ -165,7 +178,7 @@ const rawTwoPhase = async (
     } catch (err) {
       const duration = ((Date.now() - startTime) / 1000).toFixed(1)
       console.error(`Collector ${provider} failed after ${duration}s:`, err)
-      failedProviders.push(provider)
+      failures.set(provider, failureReasonOf(err))
       failureLog('error %o %o', provider, err)
       failureLog('failed to collect', provider, (err as Error).message)
       if (provider.startsWith('user-')) {
@@ -184,7 +197,7 @@ const rawTwoPhase = async (
   stopRefresh()
   console.log('\nAll providers completed!')
   // A provider that fails discovery and then collection is still one failed provider.
-  return [...new Set(failedProviders)]
+  return passResultOf(failures)
 }
 
 /**
@@ -195,8 +208,8 @@ const terminalTwoPhase = async (
   c: ReturnType<typeof collectables>,
   manifests: Map<string, DiscoveryManifest>,
   concurrency: number,
-): Promise<string[]> => {
-  const failedProviders: string[] = []
+): Promise<CollectPassResult> => {
+  const failures: ProviderFailures = new Map()
   const limit = promiseLimit<Collectable>(concurrency)
   utils.terminalRow.update({
     id: 'collect',
@@ -217,7 +230,7 @@ const terminalTwoPhase = async (
     } catch (err) {
       console.error(`[${provider}] discover failed:`, (err as Error).message)
       failureLog('discover error %o %o', provider, err)
-      failedProviders.push(provider)
+      failures.set(provider, failureReasonOf(err))
     }
   })
 
@@ -246,7 +259,7 @@ const terminalTwoPhase = async (
         }
       } catch (err) {
         console.error(`[${provider}] collection failed:`, (err as Error).message)
-        failedProviders.push(provider)
+        failures.set(provider, failureReasonOf(err))
         failureLog('error %o %o', provider, err)
         utils.terminalRow.increment(terminalLogTypes.EROR, provider)
         failureLog('failed to collect', provider, (err as Error).message)
@@ -273,5 +286,5 @@ const terminalTwoPhase = async (
   utils.terminalRow.complete()
   forceRerender()
   // A provider that fails discovery and then collection is still one failed provider.
-  return [...new Set(failedProviders)]
+  return passResultOf(failures)
 }

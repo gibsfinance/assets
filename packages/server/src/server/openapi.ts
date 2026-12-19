@@ -492,6 +492,12 @@ export const openapi = {
                     overdue: { type: ['boolean', 'null'] },
                     crashed: { type: 'boolean' },
                     failedProviders: { type: 'array', items: { type: 'string' } },
+                    failureReasons: {
+                      type: 'object',
+                      description:
+                        'Why each failed provider failed, by provider key: `rpc`, `database`, `timeout`, `network`, `invalid response`, `other`, or `http` and the status the source answered. A user-submitted list (`user-*`) has no reason here, and neither does a pass recorded before reasons were kept.',
+                      additionalProperties: { type: 'string' },
+                    },
                     ipfs: {
                       type: 'object',
                       properties: {

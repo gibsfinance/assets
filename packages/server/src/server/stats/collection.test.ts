@@ -39,6 +39,7 @@ describe('GET /stats/collection', () => {
       endedAt: ENDED,
       intervalSeconds: 21600,
       failedProviders: ['omnibridge'],
+      failureReasons: { omnibridge: 'rpc' as const },
       crashed: false,
       ipfs: { lists: 0, images: 'failed' },
     })
@@ -52,6 +53,7 @@ describe('GET /stats/collection', () => {
       overdue: expect.any(Boolean),
       crashed: false,
       failedProviders: ['omnibridge'],
+      failureReasons: { omnibridge: 'rpc' as const },
       ipfs: { lists: 0, images: 'failed' },
     })
   })
@@ -62,6 +64,7 @@ describe('GET /stats/collection', () => {
       endedAt: ENDED,
       intervalSeconds: null,
       failedProviders: [],
+      failureReasons: {},
       crashed: true,
       ipfs: { lists: null, images: null },
     })

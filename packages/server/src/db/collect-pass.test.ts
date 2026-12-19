@@ -15,6 +15,7 @@ const record = {
   endedAt: new Date('2026-12-10T00:00:00.000Z'),
   intervalSeconds: 21600,
   failedProviders: ['omnibridge'],
+  failureReasons: { omnibridge: 'rpc' as const },
   crashed: false,
   ipfs: { lists: null, images: 0 as const },
 }
