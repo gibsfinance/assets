@@ -441,6 +441,14 @@ directory.
   `BlobStore` interface, so they work on whatever `IMAGE_STORE` names; `gc` deletes only through `delete`.
 - The `content` column stays. No migration drops it. Production runs with bytes off, so new rows have no copy in `content`. Older rows keep a duplicate copy there that nothing reads. `images clear-database-copies --no-dry-run` empties those duplicates, and then a plain `VACUUM image` (never `VACUUM FULL`, which locks the table every image lookup reads) lets Postgres reuse the space.
 
+### Addresses a List Chose
+A list is free to name any address, so nothing it names is fetched with a bare `fetch`. The collectors' `fetch`
+(`src/fetch.ts`), the link-mode image loader and the submission probe all connect through
+`createOutboundDispatcher` (`server/url-guard.ts`), which refuses a private address as each connection opens,
+redirects included. The operator's IPFS gateways (`IPFS`) are exempt, by origin. `fetchImage` reads a local path only
+inside `submodules/` and `src/harvested/`. `undici` is held at 7 because the server runs Node 24, whose own
+`fetch` is undici 7.
+
 ### Lists That Change Membership (jupiter)
 - `list_token` rows are only ever added, so a token leaves a list only when the list moves to a new
   version. `collect/jupiter.ts` files a new version (patch + 1, `list-membership.ts`) when a feed's

@@ -58,6 +58,8 @@ vi.mock('../../config', () => ({ default: { adminToken: 'test-admin-token' } }))
  * individual tests override it to exercise rejection paths.
  */
 const urlGuard = vi.hoisted(() => ({
+  // Passes through to the stubbed global, so a probe that skips the guard's fetch is visible below.
+  fetchPublic: vi.fn((...args: Parameters<typeof fetch>) => fetch(...args)),
   validateOutboundUrl: vi.fn(),
 }))
 vi.mock('./url-guard', () => urlGuard)
@@ -302,6 +304,7 @@ describe('POST /submit -- probe validation', () => {
 
     expect(res.status).toBe(201)
     expect(res.body.id).toBe('uuid-1')
+    expect(urlGuard.fetchPublic).toHaveBeenCalledWith('https://example.com/list.json', expect.anything())
     expect(res.body.status).toBe('pending')
     expect(res.body.providerKey).toBe('user-alice')
     expect(res.body.listKey).toBe('my-list')

@@ -1,8 +1,15 @@
 import { ipfs } from './args/ipfs'
 import { fetch as ipfsFetch } from '@gibs/utils/fetch'
+import { createOutboundDispatcher } from './server/url-guard'
 
 /** use these ipfs origins when fetching ipfs:// content */
 const ipfsDomains = ipfs().ipfs
+
+/**
+ * Lists name the addresses fetched here, so only public ones are reached. The operator's own IPFS
+ * gateways are exempt, because one may sit on the local network.
+ */
+const dispatcher = createOutboundDispatcher({ trustedOrigins: ipfsDomains.map((domain) => new URL(domain).origin) })
 
 /** add a user agent to bypass some server side blocking */
 const userAgent =
@@ -11,6 +18,7 @@ const userAgent =
 /** fetch ipfs content just like fetch */
 const iterativeIpfsCompatableFetch = async (url: string | URL, options?: Parameters<typeof fetch>[1]) => {
   const opts = {
+    dispatcher,
     ...(options ?? {}),
     headers: {
       'User-Agent': userAgent,

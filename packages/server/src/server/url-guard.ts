@@ -6,46 +6,49 @@
  * non-public addresses (covering cloud metadata endpoints such as
  * 169.254.169.254).
  *
- * Note: resolution happens once at validation time; a hostile DNS server
- * could still rebind between validation and fetch. That residual risk is
- * accepted for this endpoint — the fetch only probes for token-list JSON
- * and never echoes upstream bodies or status codes to clients.
+ * `validateOutboundUrl` answers a submitter at once, with a reason. `createOutboundDispatcher` is the
+ * wall: it checks the address of every connection as it is opened, so a redirect, or a name that
+ * resolves somewhere else later, is refused too. Every request to an address a list chose uses it.
  */
 import * as dns from 'node:dns/promises'
+import * as dnsCallback from 'node:dns'
 import * as net from 'node:net'
+import { Agent, buildConnector } from 'undici'
 
 /** True when the URL uses an allowed outbound scheme. */
 export const isAllowedScheme = (url: URL): boolean => url.protocol === 'http:' || url.protocol === 'https:'
 
-/** True when the dotted-quad IPv4 address is private, loopback, link-local, or otherwise non-public. */
-const isPrivateIPv4 = (address: string): boolean => {
-  const [a, b] = address.split('.').map(Number)
-  if (a === 0 || a === 10 || a === 127) return true
-  if (a === 100 && b >= 64 && b <= 127) return true // carrier-grade NAT
-  if (a === 169 && b === 254) return true // link-local + cloud metadata
-  if (a === 172 && b >= 16 && b <= 31) return true
-  if (a === 192 && b === 168) return true
-  if (a >= 224) return true // multicast, reserved, broadcast
-  return false
+/** Every range that is not on the public internet. A `BlockList` also matches these inside `::ffff:` addresses. */
+const privateRanges = new net.BlockList()
+for (const [network, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10], // carrier-grade NAT
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16], // link-local and cloud metadata
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15], // benchmarking
+  ['224.0.0.0', 3], // multicast, reserved, broadcast
+] as const) {
+  privateRanges.addSubnet(network, prefix, 'ipv4')
 }
-
-/** True when the IPv6 address is loopback, link-local, unique-local, or maps a private IPv4. */
-const isPrivateIPv6 = (address: string): boolean => {
-  const lower = address.toLowerCase()
-  if (lower === '::' || lower === '::1') return true
-  const mappedIPv4 = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
-  if (mappedIPv4) return isPrivateIPv4(mappedIPv4[1])
-  if (/^fe[89ab]/.test(lower)) return true // link-local fe80::/10
-  if (/^f[cd]/.test(lower)) return true // unique-local fc00::/7
-  return false
+for (const [network, prefix] of [
+  ['::', 127], // unspecified and loopback
+  ['fc00::', 7], // unique-local
+  ['fe80::', 10], // link-local
+  ['fec0::', 10], // site-local, retired
+  ['ff00::', 8], // multicast
+] as const) {
+  privateRanges.addSubnet(network, prefix, 'ipv6')
 }
 
 /** True when the IP address (v4 or v6) must not be fetched from the server. */
 export const isPrivateAddress = (address: string): boolean => {
   const family = net.isIP(address)
-  if (family === 4) return isPrivateIPv4(address)
-  if (family === 6) return isPrivateIPv6(address)
-  return true // not an IP at all — treat as unsafe
+  if (family === 0) return true // not an IP at all — treat as unsafe
+  return privateRanges.check(address, family === 4 ? 'ipv4' : 'ipv6')
 }
 
 /** Resolve a hostname to all its addresses; empty array when resolution fails. */
@@ -93,3 +96,49 @@ export const validateOutboundUrl = async (rawUrl: string): Promise<OutboundUrlVa
 
   return { ok: true, url }
 }
+
+const refusal = (hostname: string) => new Error(`refused a connection to a private address: ${hostname}`)
+
+/**
+ * Name resolution for a guarded connection. It fails when any answer is private, and the connection is
+ * made to the addresses checked here, so the name is never resolved a second time.
+ */
+export const publicLookup: net.LookupFunction = (hostname, options, callback) => {
+  dnsCallback.lookup(hostname, { ...options, all: true }, (error, addresses) => {
+    if (error) return callback(error, [])
+    if (addresses.some(({ address }) => isPrivateAddress(address))) return callback(refusal(hostname), [])
+    if (options.all) return callback(null, addresses)
+    callback(null, addresses[0].address, addresses[0].family)
+  })
+}
+
+/** One spelling for an origin. A `URL` leaves out a default port and puts IPv6 in brackets; a connection may not. */
+const originOf = ({ protocol, hostname, port }: { protocol: string; hostname: string; port: string }) =>
+  [protocol, hostname.replace(/^\[|\]$/g, ''), port || (protocol === 'https:' ? '443' : '80')].join(' ')
+
+/**
+ * A `fetch` dispatcher that opens connections to public addresses only.
+ *
+ * @param options.trustedOrigins Origins the operator configured, such as an IPFS gateway on the local
+ *   network. These connect without the check.
+ */
+export const createOutboundDispatcher = ({ trustedOrigins = [] }: { trustedOrigins?: string[] } = {}): Agent => {
+  const trusted = new Set(trustedOrigins.map((origin) => originOf(new URL(origin))))
+  const connectAnywhere = buildConnector({})
+  const connectPublic = buildConnector({ lookup: publicLookup })
+  return new Agent({
+    connect: (options, callback) => {
+      if (trusted.has(originOf(options))) return connectAnywhere(options, callback)
+      // A literal address is never looked up, so it is checked here.
+      const literal = options.hostname.replace(/^\[|\]$/g, '')
+      if (net.isIP(literal) && isPrivateAddress(literal)) return callback(refusal(literal), null)
+      connectPublic(options, callback)
+    },
+  })
+}
+
+const outboundDispatcher = createOutboundDispatcher()
+
+/** `fetch` for one address a stranger chose. It reaches public addresses only, redirects included. */
+export const fetchPublic = (input: string | URL, init?: RequestInit): Promise<Response> =>
+  fetch(input, { ...init, dispatcher: outboundDispatcher } as RequestInit)

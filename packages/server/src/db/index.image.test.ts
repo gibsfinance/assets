@@ -16,6 +16,7 @@ const { detectImageExt, sanitizeImage, checkShouldSave, fetchMock, fsPromises, s
     mkdir: vi.fn(),
     writeFile: vi.fn(),
     readFile: vi.fn(),
+    realpath: vi.fn(),
   },
 }))
 vi.mock('../image-format', () => ({ detectImageExt }))
@@ -53,6 +54,8 @@ import { getTableName, is } from 'drizzle-orm'
 import { PgTable } from 'drizzle-orm/pg-core'
 import { placeholderByteLengths, knownPlaceholders } from '../image-placeholders'
 import { hashBytes } from '../image-store'
+import { resolve } from 'node:path'
+import { submodules } from '../paths'
 import config from '../../config'
 
 beforeEach(() => {
@@ -65,6 +68,7 @@ beforeEach(() => {
   fsPromises.mkdir.mockReset().mockResolvedValue(undefined)
   fsPromises.writeFile.mockReset().mockResolvedValue(undefined)
   fsPromises.readFile.mockReset()
+  fsPromises.realpath.mockReset().mockImplementation(async (file: string) => resolve(file))
   storePut.mockReset().mockResolvedValue(undefined)
   config.imageBytesInDatabase = true
 })
@@ -713,14 +717,45 @@ describe('fetchImage', () => {
 
   it('reads a leading-slash url from the local filesystem', async () => {
     fsPromises.readFile.mockResolvedValue(Buffer.from('local file bytes'))
-    const result = await fetchImage('/local/path/icon.png', undefined, 'trustwallet')
+    const icon = `${submodules}/trustwallet/icon.png`
+    const result = await fetchImage(icon, undefined, 'trustwallet')
     expect(result).toEqual(Buffer.from('local file bytes'))
-    expect(fsPromises.readFile).toHaveBeenCalledWith('/local/path/icon.png')
+    expect(fsPromises.readFile).toHaveBeenCalledWith(icon)
+  })
+
+  it.each(['/dev/zero', '/etc/hostname', `${submodules}/../package.json`, `${submodules}-other/icon.png`])(
+    'does not read %s, because a list can name any path',
+    async (file) => {
+      expect(await fetchImage(file, undefined, 'user-someone')).toBeNull()
+      expect(fsPromises.readFile).not.toHaveBeenCalled()
+    },
+  )
+
+  it('does not follow a link out of the artwork directories', async () => {
+    const link = `${submodules}/trustwallet/icon.png`
+    fsPromises.realpath.mockImplementation(async (file: string) => (file === link ? '/dev/zero' : file))
+    expect(await fetchImage(link, undefined, 'trustwallet')).toBeNull()
+    expect(fsPromises.readFile).not.toHaveBeenCalled()
+  })
+
+  it('still reads artwork when another artwork directory is missing', async () => {
+    fsPromises.readFile.mockResolvedValue(Buffer.from('local file bytes'))
+    fsPromises.realpath.mockImplementation(async (file: string) => {
+      if (!file.startsWith(submodules)) throw new Error('ENOENT')
+      return file
+    })
+    expect(await fetchImage(`${submodules}/trustwallet/icon.png`, undefined, 'trustwallet')).not.toBeNull()
+  })
+
+  it('answers null for a local path that does not exist', async () => {
+    fsPromises.realpath.mockRejectedValue(new Error('ENOENT'))
+    expect(await fetchImage(`${submodules}/trustwallet/missing.png`, undefined, 'trustwallet')).toBeNull()
+    expect(fsPromises.readFile).not.toHaveBeenCalled()
   })
 
   it('swallows a local read failure and returns null rather than throwing', async () => {
     fsPromises.readFile.mockRejectedValue(new Error('ENOENT'))
-    const result = await fetchImage('/local/missing.png', undefined, 'trustwallet')
+    const result = await fetchImage(`${submodules}/missing.png`, undefined, 'trustwallet')
     expect(result).toBeNull()
   })
 

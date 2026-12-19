@@ -48,12 +48,16 @@ describe('isPrivateAddress', () => {
     expect(isPrivateAddress('fd00::1')).toBe(true)
     expect(isPrivateAddress('::ffff:127.0.0.1')).toBe(true)
     expect(isPrivateAddress('::ffff:10.0.0.1')).toBe(true)
+    // The form a URL parser writes 127.0.0.1 and 169.254.169.254 in.
+    expect(isPrivateAddress('::ffff:7f00:1')).toBe(true)
+    expect(isPrivateAddress('::ffff:a9fe:a9fe')).toBe(true)
   })
 
   it('passes public addresses', () => {
     expect(isPrivateAddress('93.184.216.34')).toBe(false)
     expect(isPrivateAddress('1.1.1.1')).toBe(false)
     expect(isPrivateAddress('172.32.0.1')).toBe(false)
+    expect(isPrivateAddress('::ffff:1.1.1.1')).toBe(false)
     expect(isPrivateAddress('2606:2800:220:1:248:1893:25c8:1946')).toBe(false)
   })
 
