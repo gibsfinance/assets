@@ -64,13 +64,31 @@ describe('fetchPublic', () => {
 
 describe('createOutboundDispatcher', () => {
   it('refuses a redirect from an allowed host to a private address', async () => {
-    const dispatcher = createOutboundDispatcher({ trustedHosts: ['localhost'] })
+    const dispatcher = createOutboundDispatcher({ trustedOrigins: [`http://localhost:${port}`] })
     const request = (path: string) => fetch(`http://localhost:${port}${path}`, { dispatcher } as RequestInit)
 
     // The operator's own host is reachable, so what stops the redirect is its destination.
     await expect(request('/').then((response) => response.text())).resolves.toBe('inside')
     await expect(request('/redirect')).rejects.toMatchObject(refused)
     expect(reached.mock.calls.flat()).toEqual(['/', '/redirect'])
+  })
+})
+
+describe('a trusted origin', () => {
+  it('does not extend to another port on the same host', async () => {
+    resolve.mockImplementation((_name, callback) => callback(null, [{ address: '127.0.0.1', family: 4 }]))
+    const dispatcher = createOutboundDispatcher({ trustedOrigins: ['http://localhost:1'] })
+    await expect(fetch(`http://localhost:${port}/`, { dispatcher } as RequestInit)).rejects.toMatchObject(refused)
+    expect(reached).not.toHaveBeenCalled()
+  })
+})
+
+describe('a trusted origin on a default port', () => {
+  it.each(['http://127.0.0.1', 'https://127.0.0.1'])('reaches %s', async (origin) => {
+    const dispatcher = createOutboundDispatcher({ trustedOrigins: [origin] })
+    // Nothing listens there, so the connection is tried and fails for its own reason.
+    const failure = await fetch(origin, { dispatcher } as RequestInit).catch((error: Error) => String(error.cause))
+    expect(failure).not.toContain('refused a connection to a private address')
   })
 })
 

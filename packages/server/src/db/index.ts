@@ -437,9 +437,17 @@ export const insertLinkOnlyImage = async (
 
 const ARTWORK_DIRECTORIES = [paths.submodules, paths.harvested]
 
-/** True when a local path sits inside a directory of vendored artwork, after `..` is resolved. */
-const isArtworkPath = (file: string) =>
-  ARTWORK_DIRECTORIES.some((directory) => path.resolve(file).startsWith(directory + path.sep))
+/**
+ * The real location of a local path when it sits inside a directory of vendored artwork, else null. Symbolic
+ * links are followed first, because the artwork repositories belong to other people.
+ */
+const artworkPath = async (file: string): Promise<string | null> => {
+  const real = await fs.promises.realpath(file)
+  const directories = await Promise.all(
+    ARTWORK_DIRECTORIES.map((directory) => fs.promises.realpath(directory).catch(() => directory)),
+  )
+  return directories.some((directory) => real.startsWith(directory + path.sep)) ? real : null
+}
 
 export const fetchImage = async (
   url: string | Buffer,
@@ -470,14 +478,10 @@ export const fetchImage = async (
   }
   if (url.startsWith('/')) {
     // A list is free to name any path, so only the artwork this project ships may be read.
-    if (!isArtworkPath(url)) {
-      failureLog('refused local path %o -> %o', providerKey, address)
-      return null
-    }
-    return fs.promises.readFile(url).catch(() => {
-      failureLog('read file failed %o -> %o', providerKey, address, url, address)
-      return null
-    })
+    const file = await artworkPath(url).catch(() => null)
+    const bytes = file && (await fs.promises.readFile(file).catch(() => null))
+    if (!bytes) failureLog('local file refused or unreadable %o -> %o', providerKey, address, url)
+    return bytes
   }
   const timeoutSignal = AbortSignal.timeout(3_000)
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal

@@ -112,19 +112,23 @@ export const publicLookup: net.LookupFunction = (hostname, options, callback) =>
   })
 }
 
+/** One spelling for an origin. A `URL` leaves out a default port and puts IPv6 in brackets; a connection may not. */
+const originOf = ({ protocol, hostname, port }: { protocol: string; hostname: string; port: string }) =>
+  [protocol, hostname.replace(/^\[|\]$/g, ''), port || (protocol === 'https:' ? '443' : '80')].join(' ')
+
 /**
  * A `fetch` dispatcher that opens connections to public addresses only.
  *
- * @param options.trustedHosts Host names the operator configured, such as an IPFS gateway on the local
+ * @param options.trustedOrigins Origins the operator configured, such as an IPFS gateway on the local
  *   network. These connect without the check.
  */
-export const createOutboundDispatcher = ({ trustedHosts = [] }: { trustedHosts?: string[] } = {}): Agent => {
-  const trusted = new Set(trustedHosts)
+export const createOutboundDispatcher = ({ trustedOrigins = [] }: { trustedOrigins?: string[] } = {}): Agent => {
+  const trusted = new Set(trustedOrigins.map((origin) => originOf(new URL(origin))))
   const connectAnywhere = buildConnector({})
   const connectPublic = buildConnector({ lookup: publicLookup })
   return new Agent({
     connect: (options, callback) => {
-      if (trusted.has(options.hostname)) return connectAnywhere(options, callback)
+      if (trusted.has(originOf(options))) return connectAnywhere(options, callback)
       // A literal address is never looked up, so it is checked here.
       const literal = options.hostname.replace(/^\[|\]$/g, '')
       if (net.isIP(literal) && isPrivateAddress(literal)) return callback(refusal(literal), null)

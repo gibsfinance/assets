@@ -445,7 +445,7 @@ directory.
 A list is free to name any address, so nothing it names is fetched with a bare `fetch`. The collectors' `fetch`
 (`src/fetch.ts`), the link-mode image loader and the submission probe all connect through
 `createOutboundDispatcher` (`server/url-guard.ts`), which refuses a private address as each connection opens,
-redirects included. The operator's IPFS gateways (`IPFS`) are exempt. `fetchImage` reads a local path only
+redirects included. The operator's IPFS gateways (`IPFS`) are exempt, by origin. `fetchImage` reads a local path only
 inside `submodules/` and `src/harvested/`. `undici` is held at 7 because the server runs Node 24, whose own
 `fetch` is undici 7.
 

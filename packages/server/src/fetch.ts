@@ -9,7 +9,7 @@ const ipfsDomains = ipfs().ipfs
  * Lists name the addresses fetched here, so only public ones are reached. The operator's own IPFS
  * gateways are exempt, because one may sit on the local network.
  */
-const dispatcher = createOutboundDispatcher({ trustedHosts: ipfsDomains.map((domain) => new URL(domain).hostname) })
+const dispatcher = createOutboundDispatcher({ trustedOrigins: ipfsDomains.map((domain) => new URL(domain).origin) })
 
 /** add a user agent to bypass some server side blocking */
 const userAgent =
