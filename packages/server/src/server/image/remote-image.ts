@@ -16,6 +16,7 @@
 import { createConcurrencyGate, GATE_FULL, type ConcurrencyGate } from './concurrency-gate'
 import { ImageRejectedError } from '../../image-rejected'
 import { createFailureMemory } from './plate'
+import { fetchPublic } from '../url-guard'
 import {
   createInProcessSanitizer,
   createSanitizerPool,
@@ -126,7 +127,7 @@ function sanitizerExtension(ext: string): string {
  * Build a loader with its own cache, failure memory and download limit.
  */
 export function createRemoteImageLoader({
-  fetchImpl = (input, init) => fetch(input, init),
+  fetchImpl = (input, init) => fetchPublic(input as string, init),
   now = () => Date.now(),
   sanitize,
   sanitizer = sanitize ? createInProcessSanitizer(sanitize) : createSanitizerPool(),

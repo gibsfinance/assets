@@ -13,7 +13,7 @@
 import { Router, json } from 'express'
 import { nextOnError } from './utils'
 import { requireAdminToken } from './admin-auth'
-import { validateOutboundUrl } from './url-guard'
+import { fetchPublic, validateOutboundUrl } from './url-guard'
 import { getDrizzle } from '../db/drizzle'
 import { eq, desc, sql as dsql } from 'drizzle-orm'
 import * as s from '../db/schema'
@@ -79,7 +79,7 @@ router.post(
     // details are intentionally not echoed back to the client.
     let probed: { tokens?: unknown } | undefined
     try {
-      const probe = await fetch(url, { signal: AbortSignal.timeout(10000) })
+      const probe = await fetchPublic(url, { signal: AbortSignal.timeout(10000) })
       if (probe.ok) {
         probed = (await probe.json()) as { tokens?: unknown }
       }

@@ -53,6 +53,7 @@ import { getTableName, is } from 'drizzle-orm'
 import { PgTable } from 'drizzle-orm/pg-core'
 import { placeholderByteLengths, knownPlaceholders } from '../image-placeholders'
 import { hashBytes } from '../image-store'
+import { submodules } from '../paths'
 import config from '../../config'
 
 beforeEach(() => {
@@ -713,14 +714,23 @@ describe('fetchImage', () => {
 
   it('reads a leading-slash url from the local filesystem', async () => {
     fsPromises.readFile.mockResolvedValue(Buffer.from('local file bytes'))
-    const result = await fetchImage('/local/path/icon.png', undefined, 'trustwallet')
+    const icon = `${submodules}/trustwallet/icon.png`
+    const result = await fetchImage(icon, undefined, 'trustwallet')
     expect(result).toEqual(Buffer.from('local file bytes'))
-    expect(fsPromises.readFile).toHaveBeenCalledWith('/local/path/icon.png')
+    expect(fsPromises.readFile).toHaveBeenCalledWith(icon)
   })
+
+  it.each(['/dev/zero', '/etc/hostname', `${submodules}/../package.json`, `${submodules}-other/icon.png`])(
+    'does not read %s, because a list can name any path',
+    async (file) => {
+      expect(await fetchImage(file, undefined, 'user-someone')).toBeNull()
+      expect(fsPromises.readFile).not.toHaveBeenCalled()
+    },
+  )
 
   it('swallows a local read failure and returns null rather than throwing', async () => {
     fsPromises.readFile.mockRejectedValue(new Error('ENOENT'))
-    const result = await fetchImage('/local/missing.png', undefined, 'trustwallet')
+    const result = await fetchImage(`${submodules}/missing.png`, undefined, 'trustwallet')
     expect(result).toBeNull()
   })
 

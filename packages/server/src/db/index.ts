@@ -435,6 +435,12 @@ export const insertLinkOnlyImage = async (
   return result
 }
 
+const ARTWORK_DIRECTORIES = [paths.submodules, paths.harvested]
+
+/** True when a local path sits inside a directory of vendored artwork, after `..` is resolved. */
+const isArtworkPath = (file: string) =>
+  ARTWORK_DIRECTORIES.some((directory) => path.resolve(file).startsWith(directory + path.sep))
+
 export const fetchImage = async (
   url: string | Buffer,
   signal: AbortSignal | null | undefined,
@@ -463,6 +469,11 @@ export const fetchImage = async (
     return null
   }
   if (url.startsWith('/')) {
+    // A list is free to name any path, so only the artwork this project ships may be read.
+    if (!isArtworkPath(url)) {
+      failureLog('refused local path %o -> %o', providerKey, address)
+      return null
+    }
     return fs.promises.readFile(url).catch(() => {
       failureLog('read file failed %o -> %o', providerKey, address, url, address)
       return null
