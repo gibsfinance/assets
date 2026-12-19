@@ -492,6 +492,12 @@ export const openapi = {
                     overdue: { type: ['boolean', 'null'] },
                     crashed: { type: 'boolean' },
                     failedProviders: { type: 'array', items: { type: 'string' } },
+                    failureReasons: {
+                      type: 'object',
+                      description:
+                        'Why each failed provider failed, by provider key: `rpc`, `database`, `timeout`, `network`, `invalid response`, `other`, or `http` and the status the source answered. Empty for a pass recorded before reasons were kept.',
+                      additionalProperties: { type: 'string' },
+                    },
                     ipfs: {
                       type: 'object',
                       properties: {

@@ -15,7 +15,7 @@ import {
   customType,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
-import type { CollectPassIpfs } from '../collect/pass-record'
+import type { CollectPassIpfs, FailureReasons } from '../collect/pass-record'
 
 // ---------------------------------------------------------------------------
 // Custom types for PostgreSQL extensions
@@ -832,6 +832,10 @@ export const collectPass = pgTable(
     failedProviders: text('failed_providers')
       .array()
       .default(sql`'{}'`)
+      .notNull(),
+    failureReasons: jsonb('failure_reasons')
+      .$type<FailureReasons>()
+      .default(sql`'{}'::jsonb`)
       .notNull(),
     crashed: boolean().default(false).notNull(),
     ipfs: jsonb().$type<CollectPassIpfs>().notNull(),
