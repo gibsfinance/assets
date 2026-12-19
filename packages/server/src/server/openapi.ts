@@ -495,7 +495,7 @@ export const openapi = {
                     failureReasons: {
                       type: 'object',
                       description:
-                        'Why each failed provider failed, by provider key: `rpc`, `database`, `timeout`, `network`, `invalid response`, `other`, or `http` and the status the source answered. Empty for a pass recorded before reasons were kept.',
+                        'Why each failed provider failed, by provider key: `rpc`, `database`, `timeout`, `network`, `invalid response`, `other`, or `http` and the status the source answered. A user-submitted list (`user-*`) has no reason here, and neither does a pass recorded before reasons were kept.',
                       additionalProperties: { type: 'string' },
                     },
                     ipfs: {

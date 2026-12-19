@@ -20,9 +20,13 @@ const DEFAULT_PROVIDER_CONCURRENCY = config.concurrency.providers
 /** Why each failed provider failed. One that fails discovery and then collection keeps the later reason. */
 type ProviderFailures = Map<string, FailureReason>
 
+/**
+ * The pass result, as published. A submitted list (`user-*`) keeps its failure but not the reason: a stranger
+ * chose that address, and the reason would tell them what this server can reach.
+ */
 const passResultOf = (failures: ProviderFailures): CollectPassResult => ({
   failedProviders: [...failures.keys()],
-  failureReasons: Object.fromEntries(failures),
+  failureReasons: Object.fromEntries([...failures].filter(([provider]) => !provider.startsWith('user-'))),
 })
 
 const checkOutstandingConnections = async (provider: string) => {

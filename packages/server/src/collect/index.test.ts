@@ -265,6 +265,20 @@ describe('main — raw logger (sequential)', () => {
     expect(await main(['a'] as never, 'raw')).toEqual({ failedProviders: ['a'], failureReasons: { a: 'other' } })
   })
 
+  it('names a submitted list that failed, but not why', async () => {
+    const provider = createFakeCollector({
+      collect: async () => {
+        throw new Error('HTTP 404')
+      },
+    })
+    vi.mocked(collectables).mockReturnValue({ 'user-a': provider, b: provider } as never)
+
+    expect(await main(['user-a', 'b'] as never, 'raw')).toEqual({
+      failedProviders: ['user-a', 'b'],
+      failureReasons: { b: 'http 404' },
+    })
+  })
+
   it('logs and continues past a collect() failure', async () => {
     const provider = createFakeCollector({
       collect: async () => {
