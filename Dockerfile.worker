@@ -6,13 +6,15 @@
 #                refresh code, or with SUBMODULES_SNAPSHOT
 # The final stage adds source. Source changes rebuild only the last few layers.
 
-FROM node:24-alpine AS prod-deps
+# Exact on purpose: Node 26 before 26.15.1 has CVE-2026-143945, and a cached `26` tag can be older.
+FROM node:26.15.1-alpine AS prod-deps
 
 WORKDIR /usr/src/app
 
 ENV COREPACK_ENABLE_AUTO_PIN=0
 COPY package.json ./
-RUN corepack enable && corepack install
+# Node 25 and later ship without corepack.
+RUN npm install --global corepack@0.37.0 && corepack enable && corepack install
 
 # Only dependency manifests, so the install is cached until one changes.
 COPY yarn.lock .yarnrc.yml ./
@@ -35,7 +37,7 @@ RUN yarn workspaces focus server --production && \
 # not read. The collector refreshes them again at the start of every run
 # (REFRESH_SUBMODULES below), so this copy only has to be good enough to start from.
 # Change SUBMODULES_SNAPSHOT to force a newer copy than the cached layer holds.
-FROM node:24-alpine AS submodules
+FROM node:26.15.1-alpine AS submodules
 
 RUN apk add --no-cache git
 

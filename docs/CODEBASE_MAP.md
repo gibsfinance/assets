@@ -57,7 +57,7 @@ graph TB
 
 | Layer | Technology |
 |-------|-----------|
-| Server | Node 24, Express 5, Drizzle ORM (PostgreSQL), sharp, viem |
+| Server | Node 26, Express 5, Drizzle ORM (PostgreSQL), sharp, viem |
 | UI | React 19, React Router 7 (HashRouter), Tailwind CSS 4, Headless UI 2, Vite 6 |
 | SDK | TypeScript, zero runtime dependencies |
 | React Components | @gibs/react wraps @gibs/sdk |

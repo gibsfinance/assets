@@ -7,7 +7,7 @@ sidebar:
 
 ## Set up
 
-You need Node.js 24 (the version continuous integration uses), Docker for PostgreSQL, and Yarn 4 through `corepack`.
+You need Node.js 26.15.1 or later (the version continuous integration uses), Docker for PostgreSQL, and Yarn 4 through `corepack` (install it with `npm install --global corepack`, because Node.js 26 does not include it).
 
 ```bash
 git clone --recursive git@github.com:gibsfinance/assets.git

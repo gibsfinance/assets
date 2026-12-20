@@ -8,13 +8,15 @@
 #   docs         the built documentation site (packages/docs/dist)
 # The final stage starts from prod-deps and adds source and the two built sites.
 
-FROM node:24-alpine AS manifests
+# Exact on purpose: Node 26 before 26.15.1 has CVE-2026-143945, and a cached `26` tag can be older.
+FROM node:26.15.1-alpine AS manifests
 
 WORKDIR /usr/src/app
 
 ENV COREPACK_ENABLE_AUTO_PIN=0
 COPY package.json ./
-RUN corepack enable && corepack install
+# Node 25 and later ship without corepack.
+RUN npm install --global corepack@0.37.0 && corepack enable && corepack install
 
 # Only dependency manifests, so the installs below are cached until one changes.
 COPY yarn.lock .yarnrc.yml ./

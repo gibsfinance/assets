@@ -5,9 +5,7 @@
  * `--localstorage-file` command line flag. When the flag is absent Node leaves
  * the global undefined AND suppresses the one jsdom would otherwise install, so
  * every test that touches storage dies with "Cannot read properties of undefined
- * (reading 'clear')". Node 24, which continuous integration runs, has no such
- * built-in and jsdom's storage works — which is why this only ever broke on a
- * developer machine running a newer Node than the pinned one.
+ * (reading 'clear')". Node 24 has no such built-in, and jsdom's storage works there.
  *
  * Rather than pin harder, this file makes the suite indifferent to the Node
  * version: when the runtime failed to supply working storage, install an
@@ -93,7 +91,7 @@ const defineStorageGlobal = (name: 'localStorage' | 'sessionStorage'): void => {
 }
 
 // Guarded on the symptom rather than on a version number: where the runtime
-// already supplies working storage — continuous integration on Node 24, and the
+// already supplies working storage — Node 24, and the
 // browser-mode suite — nothing below runs and nothing changes.
 //
 // The `Storage` check matters separately from the `localStorage` one. A test

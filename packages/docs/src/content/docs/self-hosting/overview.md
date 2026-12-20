@@ -9,9 +9,9 @@ You can run your own Gib instance, for private use or for public use. It serves 
 
 ## Requirements
 
-- Node.js 22 or later. Node.js 24 is recommended, because it matches the Docker image and the continuous integration runs.
+- Node.js 26.15.1 or later, which matches the Docker image and the continuous integration runs. Earlier Node.js 26 releases have a critical security flaw (CVE-2026-143945).
 - PostgreSQL 14 or later. The repository's Docker Compose file uses the plain `postgres:16` image.
-- Yarn 4, through `corepack`.
+- Yarn 4, through `corepack`. Node.js 26 does not include it, so install it with `npm install --global corepack`.
 - About 2 GB of memory at the least, for image processing with `sharp`.
 
 ## Quick start
