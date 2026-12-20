@@ -20,7 +20,7 @@ yarn
 yarn run setup
 ```
 
-Requires Docker (PostgreSQL) and Node.js 24+.
+Requires Docker (PostgreSQL) and Node.js 26.15.1+.
 
 ## Collection
 

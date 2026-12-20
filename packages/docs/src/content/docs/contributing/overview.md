@@ -58,7 +58,7 @@ packages/
 
 | Layer | Technology |
 |-------|-----------|
-| Server | Node.js 24, Express 5, Drizzle (PostgreSQL), `sharp`, `viem` |
+| Server | Node.js 26, Express 5, Drizzle (PostgreSQL), `sharp`, `viem` |
 | Interface | React 19, React Router 7 with a hash router, Tailwind CSS 4, Headless UI 2, Vite |
 | Clients | TypeScript, with no runtime dependencies in the base client |
 | Tests | Vitest, Testing Library, Playwright |

@@ -446,8 +446,8 @@ A list is free to name any address, so nothing it names is fetched with a bare `
 (`src/fetch.ts`), the link-mode image loader and the submission probe all connect through
 `createOutboundDispatcher` (`server/url-guard.ts`), which refuses a private address as each connection opens,
 redirects included. The operator's IPFS gateways (`IPFS`) are exempt, by origin. `fetchImage` reads a local path only
-inside `submodules/` and `src/harvested/`. `undici` is held at 7 because the server runs Node 24, whose own
-`fetch` is undici 7.
+inside `submodules/` and `src/harvested/`. `undici` stays at 8 because the server runs Node 26, whose own
+`fetch` is undici 8; move both together. Node is pinned to 26.15.1 or later (CVE-2026-143945).
 
 ### Lists That Change Membership (jupiter)
 - `list_token` rows are only ever added, so a token leaves a list only when the list moves to a new
@@ -680,7 +680,7 @@ that package's different file layout. When typescript-eslint supports TypeScript
 - ESLint config: `packages/server/eslint.config.js` (flat config; `packages/ui` has its own) —
   `argsIgnorePattern: '^_'`. Both packages migrated off `.eslintrc` some time ago. The project
   now runs eslint 10, moved up from eslint 9 in 2026-09. Eslint 10 needs Node version 20.19 or
-  higher, Node version 22.13 or higher, or Node version 24 or higher; our Node version 24
+  higher, Node version 22.13 or higher, or Node version 24 or higher; our Node version 26
   satisfies this. Three new rules joined `eslint:recommended` in this release. Two of them,
   `no-useless-assignment` and `preserve-caught-error`, found real issues in
   `packages/server/src/collect/` and `packages/server/src/server/list/handlers.ts` — dead

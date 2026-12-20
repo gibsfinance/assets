@@ -9,7 +9,7 @@ jobs:
       - run: corepack enable
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 26.15.1
           cache: 'yarn'
       - run: yarn install --immutable
       # One step per workspace, so a failure names which one broke. The
@@ -47,7 +47,7 @@ jobs:
       - run: corepack enable
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 26.15.1
           cache: 'yarn'
       - run: yarn install --immutable
       - run: node scripts/tsc7.mjs --noEmit -p ${{ matrix.project }}
@@ -59,7 +59,7 @@ jobs:
       - run: corepack enable
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 26.15.1
           cache: 'yarn'
       - run: yarn install --immutable
       - run: yarn run build
@@ -79,7 +79,7 @@ jobs:
       - run: corepack enable
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 26.15.1
           cache: 'yarn'
       - run: yarn install --immutable
       - run: yarn workspace docs run check
@@ -97,7 +97,7 @@ jobs:
       - run: corepack enable
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 26.15.1
           cache: 'yarn'
       - run: yarn install --immutable
       - run: node --import tsx --test packages/server/test/db-batch.test.ts
@@ -124,7 +124,7 @@ jobs:
       - run: corepack enable
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 26.15.1
           cache: 'yarn'
       - run: yarn install --immutable
       - run: yarn workspace ${{ matrix.workspace }} run vitest run
@@ -150,7 +150,7 @@ jobs:
       - run: corepack enable
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 26.15.1
           cache: 'yarn'
       - run: yarn install --immutable
       - run: yarn workspace ${{ matrix.workspace }} run vitest run --coverage
@@ -170,7 +170,7 @@ jobs:
       - run: corepack enable
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 26.15.1
           cache: 'yarn'
       - run: yarn install --immutable
       - run: yarn workspace ui run test:browser
@@ -186,7 +186,7 @@ jobs:
       - run: corepack enable
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 26.15.1
           cache: 'yarn'
       - uses: docker/setup-buildx-action@v3
       - run: yarn install --immutable

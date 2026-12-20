@@ -169,6 +169,17 @@ describe('createSanitizerPool', { timeout: 30_000 }, () => {
     }
   })
 
+  it('names the failure when the worker throws something that is not an error', async () => {
+    const pool = createSanitizerPool({ workerUrl: fixture('throwing-text-sanitize-worker.ts') })
+    try {
+      const attempt = await pool.run({ bytes: SVG, ext: '.svg' }, alwaysWanted)
+
+      expect(attempt).toEqual({ status: 'unavailable', message: expect.stringContaining('fixture threw text') })
+    } finally {
+      pool.close()
+    }
+  })
+
   it('answers unavailable when the worker file is missing', async () => {
     const pool = createSanitizerPool({ workerUrl: new URL('file:///nonexistent/sanitize-worker.ts') })
     try {

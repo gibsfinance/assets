@@ -288,7 +288,7 @@ export function createSanitizerPool({
           resolve(failure)
         }
         worker.once('message', () => settle(null))
-        worker.once('error', (error) => settle(error.message))
+        worker.once('error', (error) => settle(error instanceof Error ? error.message : String(error)))
         worker.once('exit', () => settle('stopped before it started'))
       }),
     )
