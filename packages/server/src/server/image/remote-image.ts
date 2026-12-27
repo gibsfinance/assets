@@ -17,6 +17,7 @@ import { createConcurrencyGate, GATE_FULL, type ConcurrencyGate } from './concur
 import { ImageRejectedError } from '../../image-rejected'
 import { createFailureMemory } from './plate'
 import { fetchPublic } from '../url-guard'
+import { readCapped } from '../../read-capped'
 import {
   createInProcessSanitizer,
   createSanitizerPool,
@@ -90,32 +91,6 @@ export interface RemoteImageLoader {
   reset: () => void
   /** Addresses cached now. */
   readonly size: number
-}
-
-/**
- * Read a response body up to `maxBytes`. Null when it is longer, in which case the rest is never read.
- */
-async function readCapped(response: Response, maxBytes: number): Promise<Buffer | null> {
-  const declared = Number(response.headers.get('content-length'))
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    await response.body?.cancel()
-    return null
-  }
-  if (!response.body) return null
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    total += value.length
-    if (total > maxBytes) {
-      await reader.cancel()
-      return null
-    }
-    chunks.push(value)
-  }
-  return Buffer.concat(chunks)
 }
 
 /** The stored extension names a vector as `.svg+xml` in old rows; the sanitizer knows `.svg`. */

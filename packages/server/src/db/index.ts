@@ -95,6 +95,7 @@ export { migrate } from './drizzle'
 
 /** Version-aware list queries for collectors whose membership changes between runs. */
 export { getListVersionSnapshot, getProviderListKeys, pruneSupersededListVersions } from './list-versions'
+export { getKnownChainTokens, type KnownChainToken } from './solana-mints'
 export { getTopTokenAddresses, type SourceListSelector } from './source-tokens'
 
 /** Run a Drizzle transaction. */

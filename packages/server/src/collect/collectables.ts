@@ -52,6 +52,7 @@ import pangolinCollector from './pangolin'
 import arbitrumCollector from './arbitrum'
 import mewCollector from './mew'
 import jupiterCollector from './jupiter'
+import solanaMetadataCollector from './solana-metadata'
 import etherscanCollector from './etherscan'
 // Bridge aggregators. Broad, cross-chain, and verified-only — see ./aggregator.
 import lifiCollector from './lifi'
@@ -117,6 +118,7 @@ type CollectableKey =
   | 'debridge'
   | 'near-intents'
   | 'ethereum-lists'
+  | 'solana-metadata'
   | 'web3icons'
   | 'cryptocurrency-icons'
   | 'chainlist'
@@ -275,6 +277,7 @@ const buildCollectables = (): Record<CollectableKey, BaseCollector> => {
     'cryptocurrency-icons': cryptocurrencyIconsCollector,
     // Broadest, lowest-priority network-icon source: fills eip155 chains no
     // curated provider covers. Kept last so any chain-specific logo outranks it.
+    'solana-metadata': solanaMetadataCollector,
     chainlist: chainlistCollector,
   }
 }
