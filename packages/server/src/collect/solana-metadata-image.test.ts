@@ -104,11 +104,15 @@ describe('resolveIssuerImages', () => {
     expect(await resolveIssuerImages({ mints: [MINT_WITHOUT_METADATA], rpc: notBase64, signal })).toEqual([])
   })
 
-  it('skips a mint that is not base58 without asking the JSON-RPC for its record', async () => {
-    const rpc = fakeRpc({})
+  it('sends only well-formed 32-byte mints to the JSON-RPC, so one bad list entry cannot fail the pass', async () => {
+    const rpc = fakeRpc({ [MINT_WITH_EXTENSION]: token2022Account(METADATA_URL) })
+    const malformed = ['0OIl0OIl', '1111', 'A'.repeat(500), MINT_WITH_EXTENSION.slice(0, 40)]
 
-    expect(await resolveIssuerImages({ mints: ['0OIl0OIl'], rpc, signal })).toEqual([])
-    expect(rpc.getMultipleAccounts).toHaveBeenNthCalledWith(2, [], 'base64', signal)
+    const images = await resolveIssuerImages({ mints: [...malformed, MINT_WITH_EXTENSION], rpc, signal })
+
+    expect(images).toEqual([{ mint: MINT_WITH_EXTENSION, imageAddress: LOGO_URL }])
+    expect(rpc.getMultipleAccounts).toHaveBeenNthCalledWith(1, [MINT_WITH_EXTENSION], 'jsonParsed', signal)
+    expect(JSON.stringify(failureLog.mock.calls)).toContain('malformed mint addresses')
   })
 
   it('routes the metadata document through the project fetch, with the gateways and the guarded dispatcher', async () => {

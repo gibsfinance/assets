@@ -11,7 +11,8 @@ import * as fs from 'fs'
 import { isVectorImageExtension } from '@gibs/sdk/sprite-layout'
 import * as path from 'path'
 import * as viem from 'viem'
-import { failureLog, responseToBuffer, type ChainId } from '@gibs/utils'
+import { failureLog, type ChainId } from '@gibs/utils'
+import { imageResponseToBuffer } from '../read-capped'
 import * as paths from '../paths'
 import { detectImageExt } from '../image-format'
 import { sanitizeImage, type ImageRejectedError } from '../sanitize'
@@ -490,7 +491,7 @@ export const fetchImage = async (
   const timeoutSignal = AbortSignal.timeout(3_000)
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
   return await fetch(url, { signal: combinedSignal })
-    .then(responseToBuffer)
+    .then(imageResponseToBuffer)
     .catch((err: Error) => {
       const errStr = err.toString()
       if (errStr.includes('abort') || errStr.includes('TimeoutError')) {

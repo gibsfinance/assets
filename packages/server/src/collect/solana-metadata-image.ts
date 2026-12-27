@@ -19,6 +19,7 @@ import { readCapped } from '../read-capped'
 import { solanaMetadataProviderKey } from './solana-metadata-settings'
 import {
   type RawAccount,
+  decodeBase58,
   fetchableAddress,
   imageAddressFromMetadata,
   metaplexMetadataAddress,
@@ -29,6 +30,9 @@ import type { SolanaRpc } from './solana-rpc'
 
 /** Metadata documents read at once. A slow issuer host then holds back only its own mints. */
 export const METADATA_DOCUMENT_CONCURRENCY = 4
+
+/** Longest base58 text of a 32-byte address, so a huge string is never decoded. */
+const MAX_MINT_LENGTH = 44
 
 /** Largest metadata document read. A real one is well under 2 KB; the PayPal USD document is about 300 bytes. */
 export const METADATA_DOCUMENT_MAX_BYTES = 64 * 1024
@@ -71,10 +75,15 @@ const recordBytes = (account: RawAccount | undefined): Uint8Array | null => {
  * Metaplex record. Mints with neither are left out.
  */
 const metadataAddressesByMint = async (
-  mints: string[],
+  listedMints: string[],
   rpc: SolanaRpc,
   signal: AbortSignal,
 ): Promise<Map<string, string>> => {
+  // Other providers' lists name these mints. One malformed entry would fail the whole JSON-RPC call,
+  // and with it the pass, so only well-formed 32-byte addresses are sent.
+  const mints = listedMints.filter((mint) => mint.length <= MAX_MINT_LENGTH && decodeBase58(mint)?.length === 32)
+  const refused = listedMints.length - mints.length
+  if (refused) failureLog('provider=%o skipped %o malformed mint addresses', solanaMetadataProviderKey, refused)
   const mintAccounts = await rpc.getMultipleAccounts(mints, 'jsonParsed', signal)
   const addresses = new Map<string, string>()
   const metaplexLookups: { mint: string; metadataAddress: string }[] = []
@@ -84,8 +93,8 @@ const metadataAddressesByMint = async (
       addresses.set(mint, uri)
       return
     }
-    const metadataAddress = metaplexMetadataAddress(mint)
-    if (metadataAddress) metaplexLookups.push({ mint, metadataAddress })
+    // Every mint here passed the 32-byte check above, so it always has a Metaplex address.
+    metaplexLookups.push({ mint, metadataAddress: metaplexMetadataAddress(mint) as string })
   })
   const records = await rpc.getMultipleAccounts(
     metaplexLookups.map((lookup) => lookup.metadataAddress),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readCapped } from './read-capped'
+import { DOWNLOADED_IMAGE_MAX_BYTES, imageResponseToBuffer, readCapped } from './read-capped'
 
 describe('readCapped', () => {
   it('returns a body within the limit', async () => {
@@ -17,5 +17,26 @@ describe('readCapped', () => {
 
   it('answers null for a response with no body', async () => {
     expect(await readCapped(new Response(null), 5)).toBeNull()
+  })
+})
+
+describe('imageResponseToBuffer', () => {
+  it('returns the bytes of a successful download', async () => {
+    expect((await imageResponseToBuffer(new Response('png bytes')))?.toString()).toBe('png bytes')
+  })
+
+  it('answers null for an answer that is not a success', async () => {
+    expect(await imageResponseToBuffer(new Response('gone', { status: 404 }))).toBeNull()
+  })
+
+  it('refuses a download over the limit', async () => {
+    const response = new Response('x', { headers: { 'content-length': String(DOWNLOADED_IMAGE_MAX_BYTES + 1) } })
+    await expect(imageResponseToBuffer(response)).rejects.toThrow('over')
+  })
+
+  it('refuses a page that redirects in the browser', async () => {
+    await expect(imageResponseToBuffer(new Response('<script>window.location = "/"</script>'))).rejects.toThrow(
+      'redirected',
+    )
   })
 })
