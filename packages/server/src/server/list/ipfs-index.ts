@@ -36,8 +36,12 @@ export type ListIpfsIndex = {
  */
 export const LISTED_PREVIOUS_SNAPSHOTS = 2
 
-/** Public gateways that serve any CID, in the order a reader should try them. */
-export const PUBLIC_IPFS_GATEWAYS = ['https://ipfs.io/ipfs/', 'https://dweb.link/ipfs/'] as const
+/**
+ * Public gateways that serve any CID to servers and browsers, in the order a reader should try them.
+ * Measured 2026-12-27 on a published list: Filebase about 0.5 s, Pinata about 5 s. ipfs.io and dweb.link
+ * answer servers with 429, so they are never listed (see `RETIRED_PUBLIC_GATEWAYS` in `@gibs/utils`).
+ */
+export const PUBLIC_IPFS_GATEWAYS = ['https://ipfs.filebase.io/ipfs/', 'https://gateway.pinata.cloud/ipfs/'] as const
 
 /**
  * The gateway addresses for one CID: this server's first, then the public ones.

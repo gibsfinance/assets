@@ -25,8 +25,8 @@ After a run, each list has an index at `/list/<providerKey>/<listKey>/ipfs`. It 
   "uri": "ipfs://bafybei...",
   "gateways": [
     "https://gib.show/ipfs/bafybei...",
-    "https://ipfs.io/ipfs/bafybei...",
-    "https://dweb.link/ipfs/bafybei..."
+    "https://ipfs.filebase.io/ipfs/bafybei...",
+    "https://gateway.pinata.cloud/ipfs/bafybei..."
   ],
   "publishedAt": "2026-11-30T12:00:00.000Z",
   "previous": [{ "cid": "bafybei...", "publishedAt": "2026-11-29T12:00:00.000Z" }]
@@ -36,7 +36,7 @@ After a run, each list has an index at `/list/<providerKey>/<listKey>/ipfs`. It 
 A list that was never published answers 404. You can read a snapshot by its CID in three ways:
 
 - `ipfs://<cid>` in an IPFS client.
-- `https://ipfs.io/ipfs/<cid>` or any other public gateway.
+- `https://ipfs.filebase.io/ipfs/<cid>`, or another public gateway that serves servers. `ipfs.io` and `dweb.link` now refuse requests from servers with HTTP 429, and they serve browsers only through a service worker.
 - `https://gib.show/ipfs/<cid>`, which serves only content this server published. Any other CID answers 404. A CID that is not well formed answers 400.
 
 Each response from `/ipfs/<cid>` is immutable. It carries a one-year cache lifetime and an `ETag` equal to the CID.

@@ -3,8 +3,10 @@ import {
   buildListIpfsIndex,
   createListIpfsIndexHandler,
   gatewayAddressesFor,
+  PUBLIC_IPFS_GATEWAYS,
   type ListIpfsSnapshot,
 } from './ipfs-index'
+import { RETIRED_PUBLIC_GATEWAYS } from '@gibs/utils/fetch'
 
 vi.mock('../../../config', () => ({ default: { cacheSeconds: 86400 } }))
 
@@ -68,9 +70,14 @@ describe('gatewayAddressesFor', () => {
   it('puts this server first, then the public gateways', () => {
     expect(gatewayAddressesFor(BASE, 'cid-1')).toEqual([
       'https://gib.show/ipfs/cid-1',
-      'https://ipfs.io/ipfs/cid-1',
-      'https://dweb.link/ipfs/cid-1',
+      'https://ipfs.filebase.io/ipfs/cid-1',
+      'https://gateway.pinata.cloud/ipfs/cid-1',
     ])
+  })
+
+  it('never names a gateway that refuses servers', () => {
+    const hosts = PUBLIC_IPFS_GATEWAYS.map((gateway) => new URL(gateway).hostname)
+    expect(hosts.filter((host) => RETIRED_PUBLIC_GATEWAYS.has(host))).toEqual([])
   })
 })
 
