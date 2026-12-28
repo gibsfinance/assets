@@ -4,7 +4,7 @@
  * The reads use the item-image chain reader, so they share its time limit, gas cap and private-address guard.
  */
 import type { Chain } from 'viem'
-import { DECIMALS_ABI, ERC165_ABI } from '../item-image/abi'
+import { DECIMALS_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI, OWNER_OF_ABI } from '../item-image/abi'
 import { createChainReader, type ContractReader } from '../item-image/chain-reader'
 import { detectItemStandard, type ItemStandard } from '../item-image/standards'
 
@@ -36,8 +36,8 @@ export const findChain = async (chainId: number): Promise<Chain | undefined> =>
  */
 export const detectContractStandard = (read: ContractReader, address: `0x${string}`): Promise<ItemStandard | null> => {
   const call = async (
-    functionName: 'supportsInterface' | 'decimals',
-    abi: typeof ERC165_ABI | typeof DECIMALS_ABI,
+    functionName: 'supportsInterface' | 'decimals' | 'ownerOf' | 'tokenURI',
+    abi: typeof ERC165_ABI | typeof DECIMALS_ABI | typeof OWNER_OF_ABI | typeof ERC721_TOKEN_URI_ABI,
     args: readonly unknown[],
   ) => {
     const outcome = await read({ address, abi, functionName, args })
@@ -48,6 +48,10 @@ export const detectContractStandard = (read: ContractReader, address: `0x${strin
   return detectItemStandard({
     supportsInterface: async (interfaceId) => (await call('supportsInterface', ERC165_ABI, [interfaceId])) === true,
     hasDecimals: async () => (await call('decimals', DECIMALS_ABI, [])) !== undefined,
+    // ERC-404 also answers as ERC-721 for token 1, which a plain ERC-20 with `decimals()` does not.
+    hasTokenOneBehaviour: async () =>
+      (await call('ownerOf', OWNER_OF_ABI, [1n])) !== undefined ||
+      (await call('tokenURI', ERC721_TOKEN_URI_ABI, [1n])) !== undefined,
   })
 }
 
