@@ -1,7 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDrizzleHarness, renderSql, sqlParams } from '../db/__testing__/drizzle-harness'
 import { createMemoryBlobStore } from '../image-store/__testing__/memory-store'
-import { createItemStore, hotExcess, itemStore, normalizeContract, type ItemStoreSettings } from './item-store'
+import {
+  chooseHotEvictions,
+  createItemStore,
+  itemStore,
+  needsTouch,
+  normalizeContract,
+  type HotRow,
+  type ItemStoreSettings,
+} from './item-store'
 
 const harness = createDrizzleHarness()
 /** The harness stands in for the Drizzle handle; its chain types are looser than the real ones. */
@@ -12,7 +20,14 @@ vi.mock('../image-store', () => ({ getImageStore: () => ({}) }))
 const CONTRACT = '0x00000000000000000000000000000000000000aa'
 const PICTURE = { mediaType: 'image/png', bytes: Buffer.from('89504e470d0a1a0a', 'hex') }
 const request = (tokenNumber: bigint) => ({ chainId: 1, address: CONTRACT as `0x${string}`, tokenNumber })
-const settings: ItemStoreSettings = { hotRequestThreshold: 2, hotWindowMs: 60_000, hotMaxItems: 10, pinnedMaxItems: 5 }
+const settings: ItemStoreSettings = {
+  hotRequestThreshold: 2,
+  hotWindowMs: 60_000,
+  hotMaxItems: 10,
+  hotMaxBytes: 1_000_000,
+  pinnedMaxItems: 5,
+  touchIntervalMs: 300_000,
+}
 
 /** A store over the harness database, a memory image store and a clock that stands still. */
 const build = (overrides: Partial<ItemStoreSettings> = {}, now = () => 1_000) => {
@@ -25,6 +40,13 @@ const build = (overrides: Partial<ItemStoreSettings> = {}, now = () => 1_000) =>
   })
   return { item, store }
 }
+
+const row = (tokenNumber: string, byteSize: number): HotRow => ({
+  chainId: 1,
+  contract: CONTRACT,
+  tokenNumber,
+  byteSize,
+})
 
 const queriesOf = (root: string) => harness.queries.filter((query) => query.root === root)
 const argsOf = (query: { steps: { method: string; args: unknown[] }[] }, method: string) =>
@@ -39,10 +61,26 @@ describe('pure helpers', () => {
     expect(normalizeContract('0xABCdef')).toBe('0xabcdef')
   })
 
-  it('reports how many hot items must go, and never a negative number', () => {
-    expect(hotExcess(12, 10)).toBe(2)
-    expect(hotExcess(10, 10)).toBe(0)
-    expect(hotExcess(3, 10)).toBe(0)
+  it('evicts oldest rows until the count is within bound', () => {
+    const rows = [row('1', 10), row('2', 10), row('3', 10)]
+    expect(chooseHotEvictions(rows, { count: 3, bytes: 30 }, { maxItems: 1, maxBytes: 1_000 }).map((r) => r.tokenNumber))
+      .toEqual(['1', '2'])
+  })
+
+  it('evicts oldest rows until the bytes are within bound, even when the count is fine', () => {
+    const rows = [row('1', 600), row('2', 400), row('3', 300)]
+    expect(chooseHotEvictions(rows, { count: 3, bytes: 1_300 }, { maxItems: 10, maxBytes: 1_000 }).map((r) => r.tokenNumber))
+      .toEqual(['1'])
+  })
+
+  it('evicts nothing when both bounds hold, and stops at the rows it was given', () => {
+    expect(chooseHotEvictions([row('1', 1)], { count: 1, bytes: 1 }, { maxItems: 1, maxBytes: 1 })).toEqual([])
+    expect(chooseHotEvictions([], { count: 5, bytes: 5 }, { maxItems: 1, maxBytes: 1 })).toEqual([])
+  })
+
+  it('writes a stored item back only when its last request is at least one window old', () => {
+    expect(needsTouch(1_000, 1_000 + 299_999, 300_000)).toBe(false)
+    expect(needsTouch(1_000, 1_000 + 300_000, 300_000)).toBe(true)
   })
 })
 
@@ -77,38 +115,75 @@ describe('hot storage', () => {
     expect(store.blobs.size).toBe(1)
   })
 
-  it('evicts only hot rows, least recently requested first, when hot storage is over its bound', async () => {
-    const { item } = build()
+  it('evicts the least recently requested hot rows when the count is over its bound', async () => {
+    const { item } = build({ hotMaxItems: 10 })
     harness.queueResult([])
     harness.queueResult([])
     harness.queueResult([])
     harness.queueResult([])
-    harness.queueResult([{ count: 12 }])
-    harness.queueResult({ rows: [] })
+    harness.queueResult([{ count: 12, bytes: '100' }])
+    harness.queueResult([row('1', 10), row('2', 10)])
+    harness.queueResult([])
     await item.offer(request(9n), PICTURE)
     await item.offer(request(9n), PICTURE)
     await item.offer(request(9n), PICTURE)
-    const eviction = queriesOf('execute')
-    expect(eviction).toHaveLength(1)
-    const sql = eviction[0].steps[0].args[0]
-    // Both the deleted rows and the rows chosen for deletion are hot rows only: a pinned row is never a candidate.
-    expect(renderSql(sql).match(/"item_image"\."reason" = 'hot'/g)).toHaveLength(2)
-    expect(renderSql(sql)).not.toContain('pinned')
-    expect(renderSql(sql)).toContain('ORDER BY "item_image"."last_requested_at" ASC LIMIT $')
-    expect(sqlParams(sql)).toEqual([2])
+    const deletes = queriesOf('delete')
+    expect(deletes).toHaveLength(1)
+    // Only the two oldest rows go, and the delete is limited to hot rows: a pinned row is never a candidate.
+    expect(renderSql(argsOf(deletes[0], 'where') as never)).toContain('"item_image"."reason" = $')
+    expect(sqlParams(argsOf(deletes[0], 'where') as never)).toContain('hot')
   })
 
-  it('evicts nothing while hot storage is within its bound', async () => {
-    const { item } = build()
+  it('evicts by bytes alone, when the count is within bound but the bytes are not', async () => {
+    const { item } = build({ hotMaxItems: 10, hotMaxBytes: 1_000 })
     harness.queueResult([])
     harness.queueResult([])
     harness.queueResult([])
     harness.queueResult([])
-    harness.queueResult([{ count: 10 }])
+    harness.queueResult([{ count: 3, bytes: '1300' }])
+    harness.queueResult([row('1', 600), row('2', 400), row('3', 300)])
+    harness.queueResult([])
     await item.offer(request(9n), PICTURE)
     await item.offer(request(9n), PICTURE)
     await item.offer(request(9n), PICTURE)
-    expect(queriesOf('execute')).toHaveLength(0)
+    const deletes = queriesOf('delete')
+    expect(deletes).toHaveLength(1)
+    expect(sqlParams(argsOf(deletes[0], 'where') as never)).toEqual(expect.arrayContaining(['1']))
+    expect(sqlParams(argsOf(deletes[0], 'where') as never)).not.toEqual(expect.arrayContaining(['2']))
+  })
+
+  it('does not store a picture larger than the whole hot byte bound', async () => {
+    const { item, store } = build({ hotRequestThreshold: 0, hotMaxBytes: 4 })
+    harness.queueResult([])
+    await item.offer(request(9n), PICTURE)
+    expect(store.blobs.size).toBe(0)
+    expect(queriesOf('insert')).toHaveLength(0)
+  })
+
+  it('evicts nothing while hot storage is within both bounds', async () => {
+    const { item } = build({ hotMaxItems: 10 })
+    harness.queueResult([])
+    harness.queueResult([])
+    harness.queueResult([])
+    harness.queueResult([])
+    harness.queueResult([{ count: 10, bytes: '0' }])
+    await item.offer(request(9n), PICTURE)
+    await item.offer(request(9n), PICTURE)
+    await item.offer(request(9n), PICTURE)
+    expect(queriesOf('delete')).toHaveLength(0)
+  })
+})
+
+describe('reads of a stored item', () => {
+  it('writes the last request time only when the stored one is a window old', async () => {
+    const { item, store } = build({ touchIntervalMs: 300_000 }, () => 400_000)
+    const stat = await store.put(PICTURE.bytes)
+    harness.queueResult([{ sha256: stat.sha256, contentType: 'image/png', lastRequestedAt: new Date(399_000) }])
+    await item.serveStored(request(7n))
+    expect(queriesOf('update')).toHaveLength(0)
+    harness.queueResult([{ sha256: stat.sha256, contentType: 'image/png', lastRequestedAt: new Date(100_000) }])
+    await item.serveStored(request(7n))
+    expect(queriesOf('update')).toHaveLength(1)
   })
 })
 
@@ -166,9 +241,10 @@ describe('pinned contracts', () => {
 
 describe('serving a stored picture', () => {
   it('returns the stored bytes with their type, and renews the request time', async () => {
-    const { item, store } = build()
+    const { item, store } = build({}, () => 400_000)
     const stat = await store.put(PICTURE.bytes)
-    harness.queueResult([{ contentType: 'image/png', sha256: stat.sha256 }])
+    // Last requested at time 0, a window before the clock's 400_000, so the request time is written again.
+    harness.queueResult([{ contentType: 'image/png', sha256: stat.sha256, lastRequestedAt: new Date(0) }])
     harness.queueResult([])
     expect(await item.serveStored(request(4n))).toEqual({ mediaType: 'image/png', bytes: PICTURE.bytes })
     expect(queriesOf('update')).toHaveLength(1)

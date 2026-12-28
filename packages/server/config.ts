@@ -152,13 +152,16 @@ const clientAddressHeader = process.env.CLIENT_ADDRESS_HEADER?.trim().toLowerCas
 
 /**
  * Item picture storage (`item-image/item-store.ts`). An item's picture is stored once its item was asked for more
- * than `itemHotRequestThreshold` times within `itemHotWindowMinutes`. Hot storage keeps `itemHotMaxItems` pictures
- * and evicts the least recently requested. A pinned contract's pictures are stored on first request and never
+ * than `itemHotRequestThreshold` times within `itemHotWindowMinutes`. Hot storage keeps `itemHotMaxItems` pictures and
+ * `itemHotMaxBytes` bytes, and evicts the least recently requested while either is passed. A pinned contract's pictures are stored on first request and never
  * evicted, up to `itemPinnedMaxItems`.
  */
 const itemHotRequestThreshold = readLimit(process.env.ITEM_HOT_REQUEST_THRESHOLD, 10)
 const itemHotWindowMinutes = readLimit(process.env.ITEM_HOT_WINDOW_MINUTES, 60)
 const itemHotMaxItems = readLimit(process.env.ITEM_HOT_MAX_ITEMS, 10_000)
+// 2 GB. An item picture can be 8 MB, so the item count alone does not bound the disk: 10,000 large pictures could fill it.
+// Pinned pictures do not count against this bound.
+const itemHotMaxBytes = readLimit(process.env.ITEM_HOT_MAX_BYTES, 2 * 1024 * 1024 * 1024)
 const itemPinnedMaxItems = readLimit(process.env.ITEM_PINNED_MAX_ITEMS, 1_000_000)
 
 Error.stackTraceLimit = Infinity
@@ -182,5 +185,6 @@ export default {
   itemHotRequestThreshold,
   itemHotWindowMinutes,
   itemHotMaxItems,
+  itemHotMaxBytes,
   itemPinnedMaxItems,
 }
