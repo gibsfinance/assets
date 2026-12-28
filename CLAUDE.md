@@ -778,3 +778,10 @@ an order that learns from the answers (`packages/utils/src/gateway-score.ts`, th
   the skipping.
 - **Tests.** Scoring is pure and tested without timers or a database. The fetch tests pass their own store with a fake
   clock. `db/gateway-scores.ts` maps rows and runs the two queries through the drizzle harness.
+
+## NFT item images
+- Route: `GET /image/:chainId/:address/:tokenNumber` (`server/image/item-handlers.ts`); the collection picture is `GET /image/:chainId/:address`. Logic is in `src/item-image/`. Standards, data documents and the caching rules are on the docs page `api-reference/item-images`.
+- Storage: `item-store.ts` keeps hot pictures (bounded by `ITEM_HOT_MAX_ITEMS` and `ITEM_HOT_MAX_BYTES`, least recently requested evicted first) and pinned contracts (never evicted). `last_requested_at` is written at most once per `ITEM_TOUCH_INTERVAL_MS`, so eviction order is exact to that window.
+- Invalidation: `invalidation-pass.ts`, run by `bin/collect.ts` after collection, reads ERC-4906 and ERC-1155 `URI` logs for stored contracts from `item_event_progress` (migration 0033). It never fails the pass. Event decoding is pure in `invalidation-events.ts`.
+- ERC-404 is detected only when `decimals()` and token 1 (`ownerOf` or `tokenURI`) both answer; `decimals()` alone also matches an ERC-20.
+- Animated rasters: sharp counts all frames against its limit, so animated GIF and WebP read their frame size first and then decode under `MAX_ANIMATED_INPUT_PIXELS` (32 million), while each frame keeps `MAX_INPUT_PIXELS`.

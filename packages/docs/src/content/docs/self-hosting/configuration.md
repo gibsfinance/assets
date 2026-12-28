@@ -64,3 +64,17 @@ These values are whole numbers of at least one. A value that is not a whole numb
 | `IMAGE_BYTES_IN_DATABASE` | `true` | Whether new and refreshed images still keep their bytes in the `image.content` column as well as in the store. |
 
 Every store has more settings. They are listed with each store on [Image storage](/self-hosting/image-storage/). `IMAGE_BYTES_IN_DATABASE` is explained on [Moving between stores](/self-hosting/moving-between-stores/#image-bytes-in-the-database).
+
+## Item pictures
+
+These settings bound the stored pictures of NFT items (see [Item pictures](/api-reference/item-images/)). Each is read once at start-up. A value that is not a whole number of at least one falls back to its default.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ITEM_HOT_REQUEST_THRESHOLD` | 10 | An item is stored once it is requested more than this many times in the window |
+| `ITEM_HOT_WINDOW_MINUTES` | 60 | Length of the request-counting window, in minutes |
+| `ITEM_HOT_MAX_ITEMS` | 10000 | Most hot pictures kept; the least recently requested are evicted first |
+| `ITEM_HOT_MAX_BYTES` | 2147483648 (2 GB) | Most bytes the hot pictures hold together; eviction also runs on this bound. A picture over it is not stored as hot |
+| `ITEM_PINNED_MAX_ITEMS` | 1000000 | Most pinned pictures kept; past it a new pinned picture is served without being stored |
+
+A picture is 8 MB at most, so the item count alone does not bound the disk. Pinned pictures do not count against `ITEM_HOT_MAX_BYTES`.
