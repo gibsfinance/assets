@@ -8,7 +8,7 @@ import { REMOTE_IMAGE_SHED } from '../server/image/remote-image'
 import type { SanitizeAttempt } from '../server/image/sanitizer-pool'
 import { type ContractRead, type ContractReadOutcome } from './chain-reader'
 import { detectItemStandard, type ItemStandard } from './standards'
-import { resolveItemImageSource, substituteErc1155Id } from './item-metadata'
+import { resolveItemImageSource, substituteErc1155Id, TransientFailure } from './item-metadata'
 import { ERC1155_URI_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI } from './abi'
 
 /** One item image request, already validated. */
@@ -201,7 +201,7 @@ export function createItemImageService(
     try {
       return await answerUncached(request, key)
     } catch (error) {
-      if (error instanceof ChainUnavailable) return { kind: 'unavailable' }
+      if (error instanceof ChainUnavailable || error instanceof TransientFailure) return { kind: 'unavailable' }
       throw error
     }
   }
@@ -259,7 +259,9 @@ export function createItemImageService(
     if (!extension) return rememberNotFound(key, 'unsupported-picture-type')
     const loaded = await dependencies.loadRemote({ uri: source.uri, ext: extension })
     if (loaded === REMOTE_IMAGE_SHED) return { kind: 'unavailable' }
-    if (loaded === null) return rememberNotFound(key, 'refused-picture')
+    // The loader does not say whether a download timed out or the file was refused, so this answer is not kept
+    // here; the loader keeps its own short memory of the address.
+    if (loaded === null) return { kind: 'not-found', reason: 'refused-picture' }
     return { kind: 'image', mediaType: mediaTypeOfExtension(extension), bytes: loaded }
   }
 

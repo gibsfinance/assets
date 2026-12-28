@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { fetchMetadataText, METADATA_MAX_BYTES, resolveItemImageSource, substituteErc1155Id } from './item-metadata'
+import {
+  fetchMetadataText,
+  METADATA_MAX_BYTES,
+  resolveItemImageSource,
+  substituteErc1155Id,
+  TransientFailure,
+} from './item-metadata'
 
 const noFetch = async () => {
   throw new Error('no fetch expected')
@@ -35,11 +41,28 @@ describe('fetchMetadataText', () => {
     expect(await fetchMetadataText('https://x/1', { fetchImpl })).toBeNull()
   })
 
-  it('returns null when the request fails', async () => {
+  it('throws TransientFailure when the request fails, so the failure is not kept', async () => {
     const fetchImpl = async () => {
       throw new Error('refused')
     }
-    expect(await fetchMetadataText('https://x/1', { fetchImpl })).toBeNull()
+    await expect(fetchMetadataText('https://x/1', { fetchImpl })).rejects.toBeInstanceOf(TransientFailure)
+  })
+
+  it.each([429, 500, 503])('throws TransientFailure when the answer is %i', async (status) => {
+    const fetchImpl = async () => new Response('busy', { status })
+    await expect(fetchMetadataText('https://x/1', { fetchImpl })).rejects.toBeInstanceOf(TransientFailure)
+  })
+
+  it('throws TransientFailure when the body breaks off', async () => {
+    const fetchImpl = async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.error(new Error('reset'))
+          },
+        }),
+      )
+    await expect(fetchMetadataText('https://x/1', { fetchImpl })).rejects.toBeInstanceOf(TransientFailure)
   })
 })
 

@@ -29,26 +29,38 @@ export function substituteErc1155Id(uri: string, tokenNumber: bigint): string {
   return uri.replaceAll('{id}', tokenNumber.toString(16).padStart(64, '0'))
 }
 
+/** A download that failed for a reason that may pass: a timeout, a connection error, or a busy or broken host. */
+export class TransientFailure extends Error {}
+
+/** Whether a non-success status is one that may pass on its own: too many requests, or a server fault. */
+function isTransientStatus(status: number): boolean {
+  return status === 429 || status >= 500
+}
+
 /**
  * Read a metadata document's text, with a size cap and a time limit. It goes through the project
  * fetch, which applies the private-address guard and the IPFS gateway rewrite.
  *
  * @param uri The address the contract named.
  * @param options.fetchImpl The fetch to use. The project fetch by default.
- * @returns The text, or null when the document could not be read within the caps.
+ * @returns The text, or null when the document is a definite answer (missing, not a success, or over the cap).
+ * @throws {TransientFailure} When the download timed out, failed to connect, or was answered with 429 or a 5xx.
  */
 export async function fetchMetadataText(
   uri: string,
   { fetchImpl = projectFetch as typeof fetch }: { fetchImpl?: typeof fetch } = {},
 ): Promise<string | null> {
-  try {
-    const response = await fetchImpl(uri, { signal: AbortSignal.timeout(METADATA_TIMEOUT_MS) })
-    if (!response.ok) return null
-    const bytes = await readCapped(response, METADATA_MAX_BYTES)
-    return bytes ? bytes.toString('utf8') : null
-  } catch {
+  const response = await fetchImpl(uri, { signal: AbortSignal.timeout(METADATA_TIMEOUT_MS) }).catch(() => {
+    throw new TransientFailure('metadata request failed')
+  })
+  if (!response.ok) {
+    if (isTransientStatus(response.status)) throw new TransientFailure(`metadata answered ${response.status}`)
     return null
   }
+  const bytes = await readCapped(response, METADATA_MAX_BYTES).catch(() => {
+    throw new TransientFailure('metadata body failed')
+  })
+  return bytes ? bytes.toString('utf8') : null
 }
 
 /**
