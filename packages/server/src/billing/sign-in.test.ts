@@ -4,6 +4,7 @@ import { createSiweMessage } from 'viem/siwe'
 import { createMemoryBillingStore } from './__testing__/memory-store'
 import {
   SESSION_LIFETIME_MS,
+  SIGN_IN_CHAIN_IDS,
   createSession,
   findSessionWallet,
   hashSessionToken,
@@ -73,7 +74,7 @@ describe('verifySignIn', () => {
       message,
       signature,
       domain: DOMAIN,
-      chainId: CHAIN_ID,
+      chainIds: SIGN_IN_CHAIN_IDS,
       now: options.now ?? NOW,
     })
   }
@@ -86,12 +87,34 @@ describe('verifySignIn', () => {
     expect(store.accounts.has(wallet.address.toLowerCase())).toBe(true)
   })
 
+  it('accepts a sign-in on Ethereum, Base, Base Sepolia and PulseChain', async () => {
+    for (const chainId of SIGN_IN_CHAIN_IDS) {
+      const store = createMemoryBillingStore()
+      const { nonce } = await issueSignInNonce({ store, now: NOW })
+      expect(await signIn({ store, nonce, chainId })).toEqual({ ok: true, walletAddress: wallet.address.toLowerCase() })
+    }
+  })
+
   it('refuses a replayed message: the nonce works once', async () => {
     const store = createMemoryBillingStore()
     const { nonce } = await issueSignInNonce({ store, now: NOW })
     const { message, signature } = await signedMessage({ nonce })
-    const first = await verifySignIn({ store, message, signature, domain: DOMAIN, chainId: CHAIN_ID, now: NOW })
-    const replay = await verifySignIn({ store, message, signature, domain: DOMAIN, chainId: CHAIN_ID, now: NOW })
+    const first = await verifySignIn({
+      store,
+      message,
+      signature,
+      domain: DOMAIN,
+      chainIds: SIGN_IN_CHAIN_IDS,
+      now: NOW,
+    })
+    const replay = await verifySignIn({
+      store,
+      message,
+      signature,
+      domain: DOMAIN,
+      chainIds: SIGN_IN_CHAIN_IDS,
+      now: NOW,
+    })
     expect(first.ok).toBe(true)
     expect(replay).toEqual({ ok: false })
   })
@@ -117,7 +140,7 @@ describe('verifySignIn', () => {
   it('refuses a message for another chain', async () => {
     const store = createMemoryBillingStore()
     const { nonce } = await issueSignInNonce({ store, now: NOW })
-    expect(await signIn({ store, nonce, chainId: 1 })).toEqual({ ok: false })
+    expect(await signIn({ store, nonce, chainId: 10 })).toEqual({ ok: false })
   })
 
   it('refuses a message whose expiry time has passed', async () => {
@@ -135,7 +158,14 @@ describe('verifySignIn', () => {
     const { message } = await signedMessage({ nonce })
     const other = privateKeyToAccount(generatePrivateKey())
     const signature = await other.signMessage({ message })
-    const outcome = await verifySignIn({ store, message, signature, domain: DOMAIN, chainId: CHAIN_ID, now: NOW })
+    const outcome = await verifySignIn({
+      store,
+      message,
+      signature,
+      domain: DOMAIN,
+      chainIds: SIGN_IN_CHAIN_IDS,
+      now: NOW,
+    })
     expect(outcome).toEqual({ ok: false })
     expect(store.accounts.size).toBe(0)
   })
@@ -149,7 +179,7 @@ describe('verifySignIn', () => {
       message,
       signature: '0x1234',
       domain: DOMAIN,
-      chainId: CHAIN_ID,
+      chainIds: SIGN_IN_CHAIN_IDS,
       now: NOW,
     })
     expect(outcome).toEqual({ ok: false })
@@ -161,10 +191,24 @@ describe('verifySignIn', () => {
     const { message, signature } = await signedMessage({ nonce })
     const other = privateKeyToAccount(generatePrivateKey())
     const forged = await other.signMessage({ message })
-    const refused = await verifySignIn({ store, message, signature: forged, domain: DOMAIN, chainId: CHAIN_ID, now: NOW })
+    const refused = await verifySignIn({
+      store,
+      message,
+      signature: forged,
+      domain: DOMAIN,
+      chainIds: SIGN_IN_CHAIN_IDS,
+      now: NOW,
+    })
     expect(refused).toEqual({ ok: false })
     expect(store.nonces.has(nonce)).toBe(true)
-    const accepted = await verifySignIn({ store, message, signature, domain: DOMAIN, chainId: CHAIN_ID, now: NOW })
+    const accepted = await verifySignIn({
+      store,
+      message,
+      signature,
+      domain: DOMAIN,
+      chainIds: SIGN_IN_CHAIN_IDS,
+      now: NOW,
+    })
     expect(accepted).toEqual({ ok: true, walletAddress: wallet.address.toLowerCase() })
   })
 
@@ -175,7 +219,7 @@ describe('verifySignIn', () => {
       message: 'not a sign-in message',
       signature: '0x00',
       domain: DOMAIN,
-      chainId: CHAIN_ID,
+      chainIds: SIGN_IN_CHAIN_IDS,
       now: NOW,
     })
     expect(outcome).toEqual({ ok: false })

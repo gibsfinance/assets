@@ -14,6 +14,7 @@ import {
   issueSignInNonce,
   readSessionToken,
   sessionCookieHeader,
+  SIGN_IN_CHAIN_IDS,
   verifySignIn,
 } from '../../billing/sign-in'
 import { nextOnError } from '../utils'
@@ -68,7 +69,7 @@ export const createAccountRouter = (options: AccountRouterOptions): Router => {
         nonce,
         expiresAt: expiresAt.toISOString(),
         domain: options.settings.signInDomain,
-        chainId: options.settings.chainId,
+        chainIds: SIGN_IN_CHAIN_IDS,
       })
     }),
   )
@@ -87,7 +88,7 @@ export const createAccountRouter = (options: AccountRouterOptions): Router => {
         message,
         signature,
         domain: options.settings.signInDomain,
-        chainId: options.settings.chainId,
+        chainIds: SIGN_IN_CHAIN_IDS,
         now: now(),
       })
       if (!outcome.ok) {

@@ -16,6 +16,9 @@ export const SESSION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
 /** Name of the session cookie. */
 export const SESSION_COOKIE_NAME = 'gib_session'
 
+/** Chains a sign-in message may name: Ethereum, Base, Base Sepolia, and PulseChain. A wallet signs the same text on any of them. */
+export const SIGN_IN_CHAIN_IDS: readonly number[] = [1, 8453, 84532, 369]
+
 /** The outcome of checking a signed message. Every refusal looks the same to the caller on purpose. */
 export type SignInOutcome = { ok: true; walletAddress: string } | { ok: false }
 
@@ -44,7 +47,7 @@ export const issueSignInNonce = async (input: { store: BillingStore; now: Date }
  * @param input.message - The EIP-4361 text the wallet signed.
  * @param input.signature - The wallet's signature over that text.
  * @param input.domain - The host name the message must name.
- * @param input.chainId - The chain the message must name.
+ * @param input.chainIds - The chains the message may name.
  * @param input.now - The current time, for the expiry check.
  * @returns The wallet address (lower case) when every check passes, otherwise a refusal.
  */
@@ -53,7 +56,7 @@ export const verifySignIn = async (input: {
   message: string
   signature: string
   domain: string
-  chainId: number
+  chainIds: readonly number[]
   now: Date
 }): Promise<SignInOutcome> => {
   const parsed = parseSiweMessage(input.message)
@@ -64,7 +67,7 @@ export const verifySignIn = async (input: {
     nonce: parsed.nonce,
     time: input.now,
   })
-  if (!fieldsValid || parsed.chainId !== input.chainId) return { ok: false }
+  if (!fieldsValid || !input.chainIds.includes(parsed.chainId)) return { ok: false }
   const signed = await isSignedBy({ address: parsed.address, message: input.message, signature: input.signature })
   if (!signed) return { ok: false }
   const consumed = await input.store.consumeNonce({ nonce: parsed.nonce, now: input.now })

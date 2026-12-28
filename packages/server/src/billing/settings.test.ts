@@ -9,7 +9,7 @@ describe('readBillingSettings', () => {
     expect(settings).toEqual({
       signInDomain: 'localhost:3456',
       network: 'base-sepolia',
-      chainId: 84532,
+      paymentChainId: 84532,
       payTo: null,
       facilitatorUrl: 'https://x402.org/facilitator',
       dollarsPerCredit: 1,
@@ -47,7 +47,7 @@ describe('readBillingSettings', () => {
       BILLING_PAY_TO: PAY_TO,
       BILLING_FACILITATOR_URL: 'https://facilitator.example',
     })
-    expect(settings.chainId).toBe(8453)
+    expect(settings.paymentChainId).toBe(8453)
     expect(settings.facilitatorUrl).toBe('https://facilitator.example')
   })
 

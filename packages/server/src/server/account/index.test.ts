@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { createSiweMessage } from 'viem/siwe'
 import { createMemoryBillingStore } from '../../billing/__testing__/memory-store'
+import { SIGN_IN_CHAIN_IDS } from '../../billing/sign-in'
 import type { BillingSettings } from '../../billing/settings'
 import { createAccountRouter } from '.'
 
@@ -14,7 +15,7 @@ const NOW = new Date('2026-12-27T12:00:00.000Z')
 const settings: BillingSettings = {
   signInDomain: DOMAIN,
   network: 'base-sepolia',
-  chainId: CHAIN_ID,
+  paymentChainId: CHAIN_ID,
   payTo: null,
   facilitatorUrl: null,
   dollarsPerCredit: 1,
@@ -58,7 +59,7 @@ describe('GET /account/nonce', () => {
     expect(response.status).toBe(200)
     expect(response.body.nonce).toMatch(/^[a-zA-Z0-9]{8,}$/)
     expect(response.body.domain).toBe(DOMAIN)
-    expect(response.body.chainId).toBe(CHAIN_ID)
+    expect(response.body.chainIds).toEqual(SIGN_IN_CHAIN_IDS)
     expect(response.headers['cache-control']).toBe('no-store')
   })
 })

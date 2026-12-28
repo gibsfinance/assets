@@ -15,8 +15,8 @@ export type BillingSettings = {
   /** Host name the sign-in message must name, taken from the public root address. */
   signInDomain: string
   network: BillingNetwork
-  /** The EVM chain id the sign-in message and the payment must name. */
-  chainId: number
+  /** The EVM chain id a top-up is paid on. Sign-in accepts its own list (`SIGN_IN_CHAIN_IDS`). */
+  paymentChainId: number
   /** Wallet that receives top-ups. Null turns billing off. */
   payTo: string | null
   /** Facilitator address that settles x402 payments. Null when the network has no default and none is set. */
@@ -80,7 +80,7 @@ export const readBillingSettings = (env: NodeJS.ProcessEnv): BillingSettings => 
   return {
     signInDomain: new URL(env.ROOT_URI || DEFAULT_ROOT_URI).host,
     network,
-    chainId: details.chainId,
+    paymentChainId: details.chainId,
     payTo,
     facilitatorUrl,
     dollarsPerCredit: readPositiveNumber(env.BILLING_DOLLARS_PER_CREDIT, 1),
