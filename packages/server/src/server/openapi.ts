@@ -776,6 +776,113 @@ export const openapi = {
         },
       },
     },
+    '/billing/status': {
+      get: {
+        tags: ['Account'],
+        summary: 'Billing settings and prices',
+        'x-example': '/billing/status',
+        description:
+          'Public. Whether top-ups are on, the payment network, the price of one credit in dollars, the monthly price of one pinned contract slot, and the slot caps on stored items and bytes. Prices are placeholders until the owner sets them.',
+        responses: {
+          '200': { description: 'The billing settings the dashboard shows.' },
+        },
+      },
+    },
+    '/account/pins': {
+      get: {
+        tags: ['Account'],
+        summary: 'Pinned contracts of the signed-in account',
+        'x-example': '/account/pins',
+        description:
+          'The contracts this account pinned, with what each stores now and its daily cost in micro-dollars. Only the signed-in account sees its pins. lastInvalidatedAt is null until invalidation exists.',
+        responses: {
+          '200': { description: 'The pins.' },
+          '401': { description: 'No valid session.' },
+        },
+      },
+      post: {
+        tags: ['Account'],
+        summary: 'Pin a token contract',
+        'x-example': '/account/pins',
+        description:
+          'Pins a contract for the signed-in account, so its item images are stored and served at once. The contract must have an item standard (ERC-721, ERC-1155, and so on). Pinning spends credit and never asks for a payment: the account needs credit for at least one day. A contract already pinned by anyone answers 409. Requests are limited to 10 a minute per account.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { type: 'object', properties: { chainId: { type: 'integer' }, address: { type: 'string' } } },
+            },
+          },
+        },
+        responses: {
+          '201': { description: 'The pin.' },
+          '400': { description: 'The chain id or address is not acceptable, or the chain is not configured.' },
+          '401': { description: 'No valid session.' },
+          '409': {
+            description:
+              'Already pinned (already-pinned), or the balance covers less than one day (insufficient-credit).',
+          },
+          '422': { description: 'The contract has no item standard (not-a-token-contract).' },
+          '429': { description: 'Too many pin requests this minute. Retry-After is 60.' },
+          '503': { description: 'The chain could not be read. Nothing was pinned.' },
+        },
+      },
+    },
+    '/account/pins/preview': {
+      get: {
+        tags: ['Account'],
+        summary: 'Preview a pin before it is made',
+        'x-example': '/account/pins/preview?chainId=1&address=0x0000000000000000000000000000000000000000',
+        description:
+          'The item standard the contract follows (null when none) and the daily cost of a pin. Nothing is pinned.',
+        parameters: [
+          { name: 'chainId', in: 'query', required: true, schema: { type: 'integer' } },
+          { name: 'address', in: 'query', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': { description: 'The standard and the daily cost.' },
+          '400': { description: 'The chain id or address is not acceptable, or the chain is not configured.' },
+          '401': { description: 'No valid session.' },
+          '503': { description: 'The chain could not be read.' },
+        },
+      },
+    },
+    '/account/pins/{chainId}/{address}': {
+      delete: {
+        tags: ['Account'],
+        summary: 'Unpin a contract',
+        'x-example': '/account/pins/eip155-1/0x0000000000000000000000000000000000000000',
+        description:
+          "Removes the signed-in account's own pin. Its stored items become hot, so the hot rule applies to them. A contract the owner pinned by hand is not found here.",
+        parameters: [
+          { name: 'chainId', in: 'path', required: true, schema: { type: 'integer' } },
+          { name: 'address', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          '204': { description: 'Unpinned.' },
+          '400': { description: 'The chain id or address is not acceptable.' },
+          '401': { description: 'No valid session.' },
+          '404': { description: 'This account does not own a pin on that contract.' },
+        },
+      },
+    },
+    '/account/usage': {
+      get: {
+        tags: ['Account'],
+        summary: 'Daily usage and balance',
+        'x-example': '/account/usage?days=30',
+        description:
+          'One entry per UTC day, oldest first, for the last `days` days (1 to 90, default 30): the amount charged that day in micro-dollars, the contracts pinned, the items and bytes stored, and the balance at the end of the day.',
+        parameters: [
+          { name: 'days', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 90 } },
+        ],
+        responses: {
+          '200': { description: 'The days.' },
+          '400': { description: 'days is not a whole number from 1 to 90.' },
+          '401': { description: 'No valid session.' },
+        },
+      },
+    },
     '/billing/top-up': {
       post: {
         tags: ['Account'],

@@ -51,6 +51,7 @@ const settingsWith = (overrides: Partial<BillingSettings>): BillingSettings => (
   slotMonthlyDollars: 10,
   slotItemCap: 10_000,
   slotByteCap: 1_073_741_824,
+  graceDays: 7,
   ...overrides,
 })
 

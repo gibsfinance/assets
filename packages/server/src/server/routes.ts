@@ -6,6 +6,9 @@ import { router as networksRouter } from './networks'
 import { createAccountRouter } from './account'
 import { getProductionBillingStore } from '../billing/postgres-store'
 import { createBillingRouter } from './billing'
+import { createAccountPinsRouter } from './account/pins'
+import { getProductionPinStore, releaseProductionPin } from '../billing/pin-store'
+import { createPinRateLimiter } from '../billing/pins'
 import { router as statsRouter } from './stats'
 import { router as githubRouter } from './github'
 import { router as submissionsRouter } from './submissions'
@@ -80,6 +83,19 @@ router.use(
 )
 
 // gib.show/billing: paid top-ups through x402
+// Pinned contracts and usage. The pin rate limit is per signed-in account: 10 requests a minute.
+const pinRateLimiter = createPinRateLimiter({ now: Date.now, limit: 10, windowMs: 60_000 })
+router.use(
+  '/account',
+  createAccountPinsRouter({
+    getStore: getProductionBillingStore,
+    getPinStore: getProductionPinStore,
+    settings: config.billing,
+    rateLimiter: pinRateLimiter,
+    releasePin: releaseProductionPin,
+  }),
+)
+
 router.use(
   '/billing',
   createBillingRouter({

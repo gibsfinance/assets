@@ -40,6 +40,7 @@ The values below are placeholders. The owner has not set real prices or caps, an
 | `BILLING_SLOT_MONTHLY_DOLLARS` | `10` | Dollars a month for one pinned contract slot. PLACEHOLDER. |
 | `BILLING_SLOT_ITEM_CAP` | `10000` | Most items one slot stores. PLACEHOLDER. |
 | `BILLING_SLOT_BYTE_CAP` | `1073741824` (1 GiB) | Most bytes one slot stores. PLACEHOLDER. |
+| `BILLING_GRACE_DAYS` | `7` | Days an account may stay at or below zero credit before its pinned contracts are released. Stored items then fall back to the hot rule; nothing is deleted at once. |
 
 A value that is not a positive number falls back to its default. The two caps must be whole numbers.
 

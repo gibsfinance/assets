@@ -29,6 +29,8 @@ export type BillingSettings = {
   slotItemCap: number
   /** Most bytes one slot stores. PLACEHOLDER until the owner sets the cap. */
   slotByteCap: number
+  /** Days an account may stay at or below zero before its pins are released. */
+  graceDays: number
 }
 
 type NetworkDetails = {
@@ -87,5 +89,6 @@ export const readBillingSettings = (env: NodeJS.ProcessEnv): BillingSettings => 
     slotMonthlyDollars: readPositiveNumber(env.BILLING_SLOT_MONTHLY_DOLLARS, 10),
     slotItemCap: readPositiveInteger(env.BILLING_SLOT_ITEM_CAP, 10_000),
     slotByteCap: readPositiveInteger(env.BILLING_SLOT_BYTE_CAP, 1_073_741_824),
+    graceDays: readPositiveInteger(env.BILLING_GRACE_DAYS, 7),
   }
 }

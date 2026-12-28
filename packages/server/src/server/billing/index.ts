@@ -162,6 +162,19 @@ const answerStoredPayment = async (input: {
  */
 export const createBillingRouter = (options: BillingRouterOptions): Router => {
   const router = Router()
+
+  // Public: what the dashboard needs to show prices and whether top-ups are on.
+  router.get('/status', (_req, res) => {
+    const { settings } = options
+    res.set('cache-control', 'no-store').json({
+      enabled: settings.payTo !== null,
+      network: { chainId: settings.paymentChainId, name: settings.network },
+      dollarsPerCredit: settings.dollarsPerCredit,
+      slotMonthlyDollars: settings.slotMonthlyDollars,
+      slotItemCap: settings.slotItemCap,
+      slotByteCap: settings.slotByteCap,
+    })
+  })
   const createFacilitator =
     options.createFacilitator ?? ((url: string) => new HTTPFacilitatorClient({ url }) as FacilitatorClient)
   let serverReady: Promise<x402HTTPResourceServer> | undefined

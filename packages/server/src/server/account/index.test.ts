@@ -22,6 +22,7 @@ const settings: BillingSettings = {
   slotMonthlyDollars: 10,
   slotItemCap: 10_000,
   slotByteCap: 1024,
+  graceDays: 7,
 }
 
 /** An app with the account router mounted, backed by one in-memory store and a fixed clock. */

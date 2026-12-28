@@ -39,6 +39,7 @@ const settings: BillingSettings = {
   slotMonthlyDollars: 10,
   slotItemCap: 10_000,
   slotByteCap: 1_073_741_824,
+  graceDays: 7,
 }
 
 /** A facilitator that accepts every payment and settles it with a fixed transaction. */

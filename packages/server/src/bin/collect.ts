@@ -9,6 +9,7 @@ import { applySharpLimits } from '../sharp-limits'
 import { initializeImageStore } from '../image-store'
 import { isRefreshEnabled, refreshSubmodulesForProviders } from '../submodule-refresh'
 import { publishAfterCollection } from '../ipfs/after-collection'
+import { runDailyChargeForProduction } from './daily-charge'
 import { publishImagesWithSettings, publishListsWithSettings, publishingLock } from './ipfs-publishers'
 import { insertCollectPass } from '../db/collect-pass'
 import { persistGatewayScores, restoreGatewayScores } from '../db/gateway-scores'
@@ -55,6 +56,8 @@ async function runCollect() {
     await restoreGatewayScores(gatewayScores, { log: console.log })
     await db.purgeExpiredCache().catch(_.noop)
     passResult = await collect.main(providerList, logger, concurrency)
+    // Charging never throws; a failure is logged and the next pass tries again.
+    await runDailyChargeForProduction({ log: console.log })
     // Publishing never throws; a failure is logged and the next pass runs as usual.
     ipfs = await publishAfterCollection({
       environment: process.env,

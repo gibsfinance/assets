@@ -3,13 +3,12 @@
  * The `/account` routes: sign-in with a wallet, the session, sign-out, and the credit ledger. Every answer
  * is `no-store`, because each one depends on the cookie that came with it.
  */
-import { Router, type Response } from 'express'
+import { Router } from 'express'
 import type { BillingSettings } from '../../billing/settings'
 import type { BillingStore, LedgerRow } from '../../billing/store'
 import {
   SESSION_LIFETIME_MS,
   createSession,
-  findSessionWallet,
   hashSessionToken,
   issueSignInNonce,
   readSessionToken,
@@ -18,6 +17,7 @@ import {
   verifySignIn,
 } from '../../billing/sign-in'
 import { nextOnError } from '../utils'
+import { requireSignedInWallet } from './session-wallet'
 
 /** What the account router needs: where data lives and the billing settings. */
 export type AccountRouterOptions = {
@@ -44,21 +44,6 @@ const toLedgerJson = (row: LedgerRow) => ({
 export const createAccountRouter = (options: AccountRouterOptions): Router => {
   const router = Router()
   const now = (): Date => new Date()
-
-  /** The signed-in wallet for this request, or null after a 401 has been sent. */
-  const signedInWallet = async (cookieHeader: string | undefined, res: Response): Promise<string | null> => {
-    const store = await options.getStore()
-    const walletAddress = await findSessionWallet({
-      store,
-      token: readSessionToken(cookieHeader),
-      now: now(),
-    })
-    if (walletAddress === null) {
-      res.status(401).set('cache-control', 'no-store').json({ error: 'not signed in' })
-      return null
-    }
-    return walletAddress
-  }
 
   router.get(
     '/nonce',
@@ -104,7 +89,7 @@ export const createAccountRouter = (options: AccountRouterOptions): Router => {
   router.get(
     '/session',
     nextOnError(async (req, res) => {
-      const walletAddress = await signedInWallet(req.headers.cookie, res)
+      const walletAddress = await requireSignedInWallet(options.getStore, req.headers.cookie, res)
       if (walletAddress === null) return
       res.set('cache-control', 'no-store').json({ walletAddress })
     }),
@@ -126,7 +111,7 @@ export const createAccountRouter = (options: AccountRouterOptions): Router => {
   router.get(
     '/ledger',
     nextOnError(async (req, res) => {
-      const walletAddress = await signedInWallet(req.headers.cookie, res)
+      const walletAddress = await requireSignedInWallet(options.getStore, req.headers.cookie, res)
       if (walletAddress === null) return
       const store = await options.getStore()
       const rows = await store.listLedgerRows({ walletAddress })
