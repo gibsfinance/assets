@@ -1,9 +1,12 @@
 import { Router } from 'express'
 import * as handlers from './handlers'
+import { getItemImage } from './item-handlers'
 import { nextOnError } from '../utils'
 
 export const router = Router() as Router
 
+// Registered first: the prefix routes below would otherwise take a four-part address.
+router.get('/:chainId/:address/:tokenNumber', nextOnError(getItemImage))
 router.use('/direct/:imageHash', nextOnError(handlers.getImageByHash))
 router.use('/fallback/:order/:chainId/:address', nextOnError(handlers.getImageAndFallback))
 router.use('/:order/:chainId/:address', nextOnError(handlers.getImage(true)))

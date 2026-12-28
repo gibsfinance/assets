@@ -90,9 +90,12 @@ describe('openapi document', () => {
     for (const { path, op } of operations) {
       const example = op['x-example']
       if (!example) continue
-      // A path segment that is purely numeric would be a bare chain id
+      // A path segment that is purely numeric would be a bare chain id. A token number is numeric by
+      // definition, so the segment that the path gives to `{tokenNumber}` is not a chain id.
       const segments = example.split('?')[0].split('/').filter(Boolean)
-      for (const segment of segments) {
+      const tokenNumberIndex = path.split('/').filter(Boolean).indexOf('{tokenNumber}')
+      for (const [index, segment] of segments.entries()) {
+        if (index === tokenNumberIndex) continue
         expect(
           /^\d+$/.test(segment),
           `${path}: x-example segment "${segment}" is a bare numeric chain id — use the eip155- prefix`,
