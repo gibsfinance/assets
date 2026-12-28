@@ -408,9 +408,9 @@ const respondWithImage = async ({
 }
 
 export const getImage =
-  (parseOrder: boolean): RequestHandler =>
-  async (req, res, _next) => {
-    const { img, outputExt } = await getListImage(parseOrder)({
+  (parseOrder: boolean, fallback?: RequestHandler): RequestHandler =>
+  async (req, res, next) => {
+    const lookup = getListImage(parseOrder)({
       chainId: req.params.chainId,
       address: req.params.address,
       order: req.params.order,
@@ -419,11 +419,15 @@ export const getImage =
       listKey: queryStringToList(req.query.listKey),
       license: queryStringToList(req.query.license),
     })
+    // With a fallback, a missing token logo is not an error: the fallback (the collection picture) answers.
+    // Without one, the lookup's own error stands.
+    const result = await (fallback ? lookup.catch(ignoreNotFound) : lookup)
+    if (!result) return fallback?.(req, res, next)
     // Path extension (.webp, .png) = output format conversion. Parsed once and
     // passed explicitly — Express 5 re-parses req.query on every access, so a
     // mutation written into it never reaches maybeResize.
-    const params = parseResizeParams({ query: req.query, pathExt: outputExt })
-    await respondWithImage({ req, res, img, params })
+    const params = parseResizeParams({ query: req.query, pathExt: result.outputExt })
+    await respondWithImage({ req, res, img: result.img, params })
   }
 
 export const getImageAndFallback: RequestHandler = async (req, res, next) => {

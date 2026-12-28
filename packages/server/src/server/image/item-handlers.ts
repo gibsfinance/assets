@@ -48,12 +48,23 @@ const callerLimiter = createRateLimiter({ perImageLimit: ITEM_PER_CALLER_LIMIT, 
 const gate = createConcurrencyGate({ limit: ITEM_CONCURRENCY })
 
 /**
+ * Largest item picture downloaded, in bytes. Link-mode token logos keep the shared 512 KB cap. A picture can
+ * be far larger (Azuki #1 is 637 KB), so items get 8 MB. The memory bound is the sanitizer place limit: at most
+ * `REMOTE_IMAGE_PLACES` files are held at once, so at most 8 x 8 MB = 64 MB of downloaded bytes wait at any time.
+ * Decoding stays bounded by `MAX_INPUT_PIXELS`.
+ */
+export const ITEM_PICTURE_MAX_BYTES = 8 * 1024 * 1024
+
+/**
  * Remote pictures of items. It has its own loader, because it fetches through the project fetch, which reads
  * `ipfs://` addresses through the gateways. The shared loader's fetch does not, so those pictures never loaded.
+ * Timeouts and 429 or 5xx answers are shed, not charged, so only a definite refusal is remembered.
  */
 const itemRemoteImages = createRemoteImageLoader({
   sanitizer: sharedSanitizer,
   fetchImpl: projectFetch as typeof fetch,
+  maxBytes: ITEM_PICTURE_MAX_BYTES,
+  shedTransientFailures: true,
 })
 
 /** Readers, one per chain, built on first use. */
@@ -120,14 +131,18 @@ type ParsedItemRequest = ItemImageRequest & { caller: string | null }
  * @returns The request, `not-this-route` to pass on, or `invalid` to refuse.
  */
 function parseItemRequest(
-  params: { chainId: string; address: string; tokenNumber: string },
+  params: ItemRouteParams,
   caller: string | null,
 ): ParsedItemRequest | 'not-this-route' | 'invalid' {
   const chainMatch = CHAIN_SEGMENT.exec(params.chainId)
   if (!chainMatch) return 'not-this-route'
+  if (!ADDRESS.test(params.address)) return 'invalid'
+  const chainId = Number(chainMatch[1])
+  const address = params.address as `0x${string}`
+  if (params.tokenNumber === undefined) return { chainId, address, tokenNumber: null, caller }
   const tokenNumber = parseTokenNumber(params.tokenNumber)
-  if (!ADDRESS.test(params.address) || tokenNumber === null) return 'invalid'
-  return { chainId: Number(chainMatch[1]), address: params.address as `0x${string}`, tokenNumber, caller }
+  if (tokenNumber === null) return 'invalid'
+  return { chainId, address, tokenNumber, caller }
 }
 
 /**
@@ -147,7 +162,7 @@ const callerOf = (req: Request): string | null => clientAddressOf(req, { header:
 function budgetRefusal(
   request: ParsedItemRequest,
 ): { status: number; retryAfterSeconds: number; message: string } | null {
-  const itemKey = `${request.chainId}:${request.address.toLowerCase()}:${request.tokenNumber}`
+  const itemKey = `${request.chainId}:${request.address.toLowerCase()}:${request.tokenNumber ?? 'collection'}`
   if (request.caller !== null && !callerLimiter.check(request.caller)) {
     return { status: 429, retryAfterSeconds: 60, message: 'Too many item image requests from this caller' }
   }
@@ -167,19 +182,22 @@ function sendNotPicture(res: Response, answer: Exclude<ItemImageAnswer, { kind: 
   res.status(404).json({ error: 'not-found', reason: answer.reason })
 }
 
+/** The route parts of an item request. Without a token number the request asks for the collection picture. */
+type ItemRouteParams = { chainId: string; address: string; tokenNumber?: string }
+
 /**
- * Express handler for `GET /image/:chainId/:address/:tokenNumber`.
+ * Express handler for `GET /image/:chainId/:address/:tokenNumber` (the token picture) and, with no token number,
+ * the collection picture of `/image/:chainId/:address` when that address has no token logo.
  *
  * @param req The request.
  * @param res The response.
  * @param next Passes the request on when it is not an item address.
  */
-export const getItemImage: RequestHandler<{ chainId: string; address: string; tokenNumber: string }> = async (
-  req,
-  res,
-  next,
-) => {
-  const parsed = parseItemRequest(req.params, callerOf(req))
+export const getItemImage: RequestHandler = async (req, res, next) => {
+  const parsed = parseItemRequest(
+    { chainId: req.params.chainId, address: req.params.address, tokenNumber: req.params.tokenNumber },
+    callerOf(req),
+  )
   if (parsed === 'not-this-route') return next()
   if (parsed === 'invalid') {
     res.status(400).json({ error: 'invalid-item-address' })

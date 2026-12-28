@@ -6,6 +6,7 @@
  */
 import { fetch as projectFetch } from '../fetch'
 import { readCapped } from '../read-capped'
+import { isTransientStatus } from '../server/image/remote-image'
 import { type DataUri, parseDataUri } from './data-uri'
 
 /** Largest metadata document read, in bytes. */
@@ -31,11 +32,6 @@ export function substituteErc1155Id(uri: string, tokenNumber: bigint): string {
 
 /** A download that failed for a reason that may pass: a timeout, a connection error, or a busy or broken host. */
 export class TransientFailure extends Error {}
-
-/** Whether a non-success status is one that may pass on its own: too many requests, or a server fault. */
-function isTransientStatus(status: number): boolean {
-  return status === 429 || status >= 500
-}
 
 /**
  * Read a metadata document's text, with a size cap and a time limit. It goes through the project

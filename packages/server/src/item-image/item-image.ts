@@ -10,13 +10,16 @@ import type { SanitizeAttempt } from '../server/image/sanitizer-pool'
 import { type ContractRead, type ContractReadOutcome } from './chain-reader'
 import { detectItemStandard, type ItemStandard } from './standards'
 import { resolveItemImageSource, substituteErc1155Id, TransientFailure } from './item-metadata'
-import { ERC1155_URI_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI } from './abi'
+import { CONTRACT_URI_ABI, DECIMALS_ABI, ERC1155_URI_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI } from './abi'
 
-/** One item image request, already validated. */
+/**
+ * One item image request, already validated. A null token number asks for the collection's picture
+ * (ERC-7572 `contractURI`), which is served when the address has no token logo.
+ */
 export interface ItemImageRequest {
   chainId: number
   address: `0x${string}`
-  tokenNumber: bigint
+  tokenNumber: bigint | null
 }
 
 /** A picture the service answers with. */
@@ -158,7 +161,7 @@ export function createItemImageService(
   const embeddedPictures = dependencies.embeddedPictures ?? createEmbeddedPictureCache(now)
 
   const answer = async (request: ItemImageRequest): Promise<ItemImageAnswer> => {
-    const key = `${request.chainId}:${request.address.toLowerCase()}:${request.tokenNumber}`
+    const key = `${request.chainId}:${request.address.toLowerCase()}:${request.tokenNumber ?? 'collection'}`
     const remembered = notFound.get(key)
     if (remembered !== undefined) return { kind: 'not-found', reason: remembered }
     const picture = embeddedPictures.get(key)
@@ -187,29 +190,51 @@ export function createItemImageService(
     const key = `${chainId}:${address.toLowerCase()}`
     const cached = standards.get(key)
     if (cached !== undefined) return cached
-    const detected = await detectItemStandard(async (interfaceId) => {
-      const value = await readOrThrow(chainId, {
-        address,
-        abi: ERC165_ABI,
-        functionName: 'supportsInterface',
-        args: [interfaceId],
-      })
-      return value === true
+    const detected = await detectItemStandard({
+      supportsInterface: async (interfaceId) => {
+        const value = await readOrThrow(chainId, {
+          address,
+          abi: ERC165_ABI,
+          functionName: 'supportsInterface',
+          args: [interfaceId],
+        })
+        return value === true
+      },
+      hasDecimals: async () => {
+        const value = await readOrThrow(chainId, { address, abi: DECIMALS_ABI, functionName: 'decimals', args: [] })
+        return value !== undefined
+      },
     })
     standards.set(key, detected, STANDARD_TTL_MS)
     return detected
   }
 
-  const tokenUriOf = async (request: ItemImageRequest, standard: ItemStandard): Promise<string | undefined> => {
-    const isErc721 = standard === 'erc721'
+  /** The token address. ERC-1155 names it with `uri` and an `{id}` placeholder; the others use `tokenURI`. */
+  const tokenUriOf = async (
+    request: ItemImageRequest & { tokenNumber: bigint },
+    standard: ItemStandard,
+  ): Promise<string | undefined> => {
+    const isErc1155 = standard === 'erc1155'
     const value = await readOrThrow(request.chainId, {
       address: request.address,
-      abi: isErc721 ? ERC721_TOKEN_URI_ABI : ERC1155_URI_ABI,
-      functionName: isErc721 ? 'tokenURI' : 'uri',
+      abi: isErc1155 ? ERC1155_URI_ABI : ERC721_TOKEN_URI_ABI,
+      functionName: isErc1155 ? 'uri' : 'tokenURI',
       args: [request.tokenNumber],
     })
     if (typeof value !== 'string') return undefined
-    return isErc721 ? value : substituteErc1155Id(value, request.tokenNumber)
+    return isErc1155 ? substituteErc1155Id(value, request.tokenNumber) : value
+  }
+
+  /** The collection picture: the `contractURI` document's image, through the same picture path. */
+  const collectionOf = async (request: ItemImageRequest, key: string): Promise<ItemImageAnswer> => {
+    const value = await readOrThrow(request.chainId, {
+      address: request.address,
+      abi: CONTRACT_URI_ABI,
+      functionName: 'contractURI',
+      args: [],
+    })
+    if (typeof value !== 'string') return rememberNotFound(key, 'no-collection-picture')
+    return pictureOf(value, key)
   }
 
   const pictureOf = async (tokenUri: string, key: string): Promise<ItemImageAnswer> => {
@@ -219,9 +244,9 @@ export function createItemImageService(
     // The format is read from the bytes the loader returns, never from the address.
     const loaded = await dependencies.loadRemote({ uri: source.uri, ext: '' })
     if (loaded === REMOTE_IMAGE_SHED) return { kind: 'unavailable' }
-    // The loader does not say whether a download timed out or the file was refused, so this answer is not kept
-    // here; the loader keeps its own short memory of the address.
-    if (loaded === null) return { kind: 'not-found', reason: 'refused-picture' }
+    // A definite refusal (a bad file, an oversized body, a non-success answer) is kept. A timeout or a 429 or
+    // 5xx is shed by the loader, so it returns above as unavailable and nothing is kept.
+    if (loaded === null) return rememberNotFound(key, 'refused-picture')
     const mediaType = mediaTypeOfBytes(loaded)
     if (mediaType === undefined) return rememberNotFound(key, 'unsupported-picture-type')
     return { kind: 'image', mediaType, bytes: loaded }
@@ -243,9 +268,10 @@ export function createItemImageService(
   }
 
   const answerUncached = async (request: ItemImageRequest, key: string): Promise<ItemImageAnswer> => {
+    if (request.tokenNumber === null) return collectionOf(request, key)
     const standard = await standardOf(request.chainId, request.address)
     if (!standard) return rememberNotFound(key, 'not-an-item-contract')
-    const tokenUri = await tokenUriOf(request, standard)
+    const tokenUri = await tokenUriOf({ ...request, tokenNumber: request.tokenNumber }, standard)
     if (tokenUri === undefined) return rememberNotFound(key, 'no-such-token')
     return pictureOf(tokenUri, key)
   }

@@ -36,3 +36,25 @@ export const ERC1155_URI_ABI = [
     outputs: [{ name: '', type: 'string' }],
   },
 ] as const
+
+/** EIP-20 / ERC-404 `decimals() returns (uint8)`, asked only to tell a fungible-first contract apart. */
+export const DECIMALS_ABI = [
+  {
+    type: 'function',
+    name: 'decimals',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint8' }],
+  },
+] as const
+
+/** EIP-7572 `contractURI() returns (string)`: the collection's JSON document. */
+export const CONTRACT_URI_ABI = [
+  {
+    type: 'function',
+    name: 'contractURI',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'string' }],
+  },
+] as const

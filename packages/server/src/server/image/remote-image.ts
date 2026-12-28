@@ -43,6 +43,11 @@ export const REMOTE_IMAGE_TIMEOUT_MS = 5000
  */
 export const REMOTE_IMAGE_SHED = Symbol('remote-image-shed')
 
+/** Whether a non-success status may pass on its own: too many requests, or a server fault. */
+export function isTransientStatus(status: number): boolean {
+  return status === 429 || status >= 500
+}
+
 /** How long fetched bytes are kept, in milliseconds. */
 export const REMOTE_IMAGE_CACHE_TTL_MS = 60_000
 
@@ -77,6 +82,12 @@ export interface RemoteImageLoaderOptions {
   /** Deadline for one request, from its arrival. Defaults to `REMOTE_IMAGE_TIMEOUT_MS`. */
   timeoutMs?: number
   maxBytes?: number
+  /**
+   * Answers a remote's transient failure (a timeout, a broken connection, 429 or a 5xx) as shed instead of
+   * charged, so the address is not remembered as refused and the next request tries again. Off by default:
+   * a link-mode token logo charges these. The item picture route turns it on.
+   */
+  shedTransientFailures?: boolean
   ttlMs?: number
   maxEntries?: number
   maxTotalBytes?: number
@@ -119,6 +130,7 @@ export function createRemoteImageLoader({
   gate = createConcurrencyGate({ limit: REMOTE_IMAGE_CONCURRENCY }),
   timeoutMs = REMOTE_IMAGE_TIMEOUT_MS,
   maxBytes = REMOTE_IMAGE_MAX_BYTES,
+  shedTransientFailures = false,
   ttlMs = REMOTE_IMAGE_CACHE_TTL_MS,
   maxEntries = REMOTE_IMAGE_CACHE_MAX_ENTRIES,
   maxTotalBytes = REMOTE_IMAGE_CACHE_MAX_BYTES,
@@ -159,6 +171,9 @@ export function createRemoteImageLoader({
   /** What the network call and the body gave, before any sanitizing. */
   type Fetched = { status: 'fetched'; raw: Buffer } | { status: 'refused' } | { status: 'shed' }
 
+  /** A failure that may pass on its own: shed when asked, otherwise charged like any other. */
+  const transientFailure = (): Fetched => (shedTransientFailures ? { status: 'shed' } : { status: 'refused' })
+
   /**
    * Fetch one file's bytes. The window of `timeoutMs`, from the moment the call starts, covers the network call and
    * the body. Only this step runs under the fetch gate: a file waiting for a sanitizer worker holds no fetch slot.
@@ -172,14 +187,14 @@ export function createRemoteImageLoader({
     const window = AbortSignal.timeout(timeoutMs)
     try {
       const response = await fetchImpl(uri, { signal: window })
-      if (!response.ok) return { status: 'refused' }
+      if (!response.ok) return isTransientStatus(response.status) ? transientFailure() : { status: 'refused' }
       const raw = await readCapped(response, maxBytes)
       if (!raw || raw.length === 0) return { status: 'refused' }
       return { status: 'fetched', raw }
     } catch {
-      // A failed call, or a window that ended before the answer: the remote had its full window and did not
-      // answer in it, so the address is charged.
-      return { status: 'refused' }
+      // A failed call, or a window that ended before the answer. Charged by default; shed when the caller
+      // asked for transient failures to pass on their own.
+      return transientFailure()
     }
   }
 

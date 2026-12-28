@@ -25,16 +25,19 @@ const contractWith = ({
   supports = [INTERFACE_IDS.erc165],
   tokenUri = ok('https://meta.example/7.json'),
   supportsOutcome,
+  decimals = reverted,
 }: {
   supports?: string[]
   tokenUri?: ContractReadOutcome
   supportsOutcome?: ContractReadOutcome
+  decimals?: ContractReadOutcome
 }) =>
   vi.fn(async (_chainId: number, read: ContractRead): Promise<ContractReadOutcome> => {
     if (read.functionName === 'supportsInterface') {
       if (supportsOutcome) return supportsOutcome
       return ok(supports.includes(read.args[0] as string))
     }
+    if (read.functionName === 'decimals') return decimals
     return tokenUri
   })
 
@@ -278,5 +281,64 @@ describe('createAnswerCache', () => {
     cache.set('c', 4, 100)
     expect(cache.get('b')).toBeUndefined()
     expect(cache.get('a')).toBe(3)
+  })
+})
+
+describe('createItemImageService, standards and collection pictures', () => {
+  const pngDataUri = `data:image/png;base64,${PNG_BYTES.toString('base64')}`
+
+  it('serves an ERC-404 token whose tokenURI is a plain-text data document', async () => {
+    const plain = `data:application/json;utf8,${JSON.stringify({ image: pngDataUri })}`
+    const readContract = contractWith({ supports: [], decimals: ok(18), tokenUri: ok(plain) })
+    const answer = await createItemImageService(dependenciesWith({ readContract }))(REQUEST)
+    expect(answer).toMatchObject({ kind: 'image', mediaType: 'image/png' })
+  })
+
+  it('serves an ERC-3525 token through tokenURI', async () => {
+    const readContract = contractWith({
+      supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc3525],
+      tokenUri: ok(documentUri({ image: pngDataUri })),
+    })
+    const answer = await createItemImageService(dependenciesWith({ readContract }))(REQUEST)
+    expect(answer).toMatchObject({ kind: 'image' })
+  })
+
+  it('serves an ERC-6909 token through tokenURI', async () => {
+    const readContract = contractWith({
+      supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc6909],
+      tokenUri: ok(documentUri({ image: pngDataUri })),
+    })
+    const answer = await createItemImageService(dependenciesWith({ readContract }))(REQUEST)
+    expect(answer).toMatchObject({ kind: 'image' })
+  })
+
+  it('serves the collection picture from contractURI when the request has no token number', async () => {
+    const readContract = vi.fn(async (_chainId: number, read: ContractRead) =>
+      read.functionName === 'contractURI' ? ok(documentUri({ image: pngDataUri })) : reverted,
+    )
+    const answer = await createItemImageService(dependenciesWith({ readContract }))({ ...REQUEST, tokenNumber: null })
+    expect(answer).toMatchObject({ kind: 'image', mediaType: 'image/png' })
+  })
+
+  it('answers no-collection-picture when contractURI reverts', async () => {
+    const readContract = contractWith({ tokenUri: reverted })
+    const answer = await createItemImageService(dependenciesWith({ readContract }))({ ...REQUEST, tokenNumber: null })
+    expect(answer).toEqual({ kind: 'not-found', reason: 'no-collection-picture' })
+  })
+
+  it('remembers a refused remote picture, so the loader is asked once', async () => {
+    const loadRemote = vi.fn(async () => null)
+    const answer = createItemImageService(dependenciesWith({ loadRemote }))
+    expect(await answer(REQUEST)).toEqual({ kind: 'not-found', reason: 'refused-picture' })
+    expect(await answer(REQUEST)).toEqual({ kind: 'not-found', reason: 'refused-picture' })
+    expect(loadRemote).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not remember a shed remote picture, so the next request tries again', async () => {
+    const loadRemote = vi.fn(async () => REMOTE_IMAGE_SHED as Buffer | null | typeof REMOTE_IMAGE_SHED)
+    const answer = createItemImageService(dependenciesWith({ loadRemote }))
+    expect(await answer(REQUEST)).toEqual({ kind: 'unavailable' })
+    expect(await answer(REQUEST)).toEqual({ kind: 'unavailable' })
+    expect(loadRemote).toHaveBeenCalledTimes(2)
   })
 })
