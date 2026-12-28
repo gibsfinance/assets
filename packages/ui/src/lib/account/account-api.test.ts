@@ -5,7 +5,6 @@ import {
   fetchSignInNonce,
   postSignIn,
   postSignOut,
-  probeBillingEnabled,
   RequestFailure,
   requestTopUp,
 } from './account-api'
@@ -97,23 +96,6 @@ describe('postSignOut', () => {
   it('throws when the server fails', async () => {
     fetchMock.mockResolvedValue(respond(500))
     await expect(postSignOut()).rejects.toMatchObject({ status: 500 })
-  })
-})
-
-describe('probeBillingEnabled', () => {
-  it('is false when the server answers 503, which means billing is off', async () => {
-    fetchMock.mockResolvedValue(respond(503))
-    expect(await probeBillingEnabled()).toBe(false)
-  })
-
-  it('throws for any other answer, so a failed check is not read as billing being on', async () => {
-    fetchMock.mockResolvedValue(respond(500))
-    await expect(probeBillingEnabled()).rejects.toMatchObject({ status: 500 })
-  })
-
-  it('is true for the 400 that a request with no amount gets, before any payment is asked for', async () => {
-    fetchMock.mockResolvedValue(respond(400))
-    expect(await probeBillingEnabled()).toBe(true)
   })
 })
 

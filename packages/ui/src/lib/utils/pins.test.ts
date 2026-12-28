@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest'
+import { contractAddressProblem, formatDayCount, isLowBalance, pinChainName } from './pins'
+
+describe('pinChainName', () => {
+  it('names a listed chain and falls back to its identifier', () => {
+    expect(pinChainName(8453)).toBe('Base')
+    expect(pinChainName(999)).toBe('Chain 999')
+  })
+})
+
+describe('contractAddressProblem', () => {
+  it('says nothing while the field is empty or the address is valid', () => {
+    expect(contractAddressProblem('   ')).toBeNull()
+    expect(contractAddressProblem(`0x${'a'.repeat(40)}`)).toBeNull()
+    expect(contractAddressProblem(` 0x${'A'.repeat(40)} `)).toBeNull()
+  })
+  it('names a length or prefix problem', () => {
+    expect(contractAddressProblem('0x1234')).toMatch(/42 characters/)
+    expect(contractAddressProblem(`1x${'a'.repeat(40)}`)).toMatch(/42 characters/)
+  })
+  it('names a character problem when the length is right', () => {
+    expect(contractAddressProblem(`0x${'g'.repeat(40)}`)).toMatch(/digits 0 to 9/)
+  })
+})
+
+describe('isLowBalance', () => {
+  it('warns under seven days and never when nothing is spent', () => {
+    expect(isLowBalance(6.9)).toBe(true)
+    expect(isLowBalance(7)).toBe(false)
+    expect(isLowBalance(null)).toBe(false)
+  })
+})
+
+describe('formatDayCount', () => {
+  it('uses the singular for one day', () => {
+    expect(formatDayCount(1)).toBe('1 day')
+    expect(formatDayCount(12)).toBe('12 days')
+  })
+})

@@ -56,7 +56,7 @@ export class WalletMissingError extends Error {
  * @param init - Method, headers and body.
  * @returns The raw response, whatever its status.
  */
-const send = (path: string, init?: RequestInit): Promise<Response> =>
+export const send = (path: string, init?: RequestInit): Promise<Response> =>
   fetch(getApiUrl(path), { credentials: 'same-origin', ...init })
 
 /**
@@ -64,7 +64,7 @@ const send = (path: string, init?: RequestInit): Promise<Response> =>
  *
  * @param response - The answer to read.
  */
-const readJson = async <Body>(response: Response): Promise<Body> => {
+export const readJson = async <Body>(response: Response): Promise<Body> => {
   if (!response.ok) throw new RequestFailure(response.status)
   return (await response.json()) as Body
 }
@@ -106,20 +106,8 @@ export const postSignIn = async (input: { message: string; signature: string }):
 
 /** Ends the session on the server and clears its cookie. */
 export const postSignOut = async (): Promise<void> => {
-  await readJson<unknown>(await send('/account/sign-out', { method: 'POST' }))
-}
-
-/**
- * Asks whether billing is on. The top-up route answers 503 before it reads the amount when billing is off,
- * and it stops at 400 for a request with no amount, before any payment is asked for. So nothing is paid.
- *
- * @returns False when the server answers 503, true for any other answer.
- */
-export const probeBillingEnabled = async (): Promise<boolean> => {
-  const response = await send('/billing/top-up', { method: 'POST' })
-  if (response.status === 503) return false
-  if (response.status === 400) return true
-  throw new RequestFailure(response.status)
+  const response = await send('/account/sign-out', { method: 'POST' })
+  if (!response.ok) throw new RequestFailure(response.status)
 }
 
 /**
