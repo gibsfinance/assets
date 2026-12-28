@@ -1,3 +1,4 @@
+import { getItemImage } from './item-handlers'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Mock heavy transitive dependencies before importing handlers
@@ -2243,5 +2244,17 @@ describe('getImage collection fallback', () => {
     const req = mockRequest({ params: { chainId: '1', address: TEST_ADDRESS }, query: {} })
     await handler(req, mockResponse(), vi.fn())
     expect(fallback).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers 404 when the fallback passes the request on, instead of reaching the next route', async () => {
+    vi.mocked(getDefaultListOrderId).mockReturnValue(null)
+    vi.mocked(getDrizzle).mockReturnValue(makeDrizzleChain([]) as any)
+    // The real collection fallback: a non-EVM chain is not its route, so it passes the request on.
+    const handler = getImage(false, getItemImage)
+    const outer = vi.fn()
+    const req = mockRequest({ params: { chainId: 'solana-501', address: TEST_ADDRESS }, query: {} })
+    await handler(req, mockResponse(), outer)
+    expect(outer).toHaveBeenCalledTimes(1)
+    expect(outer.mock.calls[0][0]).toMatchObject({ status: 404 })
   })
 })

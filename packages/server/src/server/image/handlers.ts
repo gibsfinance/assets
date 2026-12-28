@@ -448,7 +448,9 @@ export const getImage =
     if (!fallback || hasRestrictingFilter(req.query)) return serveListImage(req, res, await lookup)
     // No token logo for this address: the fallback (the collection picture) may answer.
     const result = await lookup.catch(ignoreNotFound)
-    if (!result) return fallback(req, res, next)
+    // A fallback that passes the request on must not reach the network route below, which would answer with the
+    // chain's logo: the request ends in the original 404.
+    if (!result) return fallback(req, res, (error?: unknown) => next(error ?? httpErrors.NotFound('image not found')))
     return serveListImage(req, res, result)
   }
 
