@@ -19,9 +19,15 @@ vi.mock('../../chains', () => ({
   default: () => ({ mainnet: { id: 1, name: 'mainnet', rpcUrls: { default: { http: ['https://rpc.example/key'] } } } }),
 }))
 vi.mock('../../item-image/chain-reader', () => ({ createChainReader: () => mocks.read }))
+const loaderOptionsSeen = vi.hoisted(() => [] as unknown[])
+
 vi.mock('./remote-image', () => ({
   REMOTE_IMAGE_SHED: mocks.shed,
-  createRemoteImageLoader: () => ({ load: mocks.loaderLoad }),
+  REMOTE_IMAGE_MAX_BYTES: 512 * 1024,
+  createRemoteImageLoader: (options: unknown) => {
+    loaderOptionsSeen.push(options)
+    return { load: mocks.loaderLoad }
+  },
   sharedSanitizer: {
     reserve: () => (mocks.placeFree.value ? { release: () => undefined } : null),
     run: mocks.sanitize,
@@ -235,5 +241,13 @@ describe('getItemImage collection picture', () => {
     expect(res.statusCode).toBe(200)
     expect(res.getHeader('x-license')).toBeDefined()
     expect(res.getHeader('x-source-uri')).toContain(ADDRESS)
+  })
+})
+
+describe('item picture loader caps', () => {
+  it('gives rasters 8 MB and vectors the shared 512 KB', () => {
+    expect(loaderOptionsSeen).toContainEqual(
+      expect.objectContaining({ maxBytes: 8 * 1024 * 1024, vectorMaxBytes: 512 * 1024 }),
+    )
   })
 })

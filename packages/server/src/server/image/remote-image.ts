@@ -83,6 +83,11 @@ export interface RemoteImageLoaderOptions {
   timeoutMs?: number
   maxBytes?: number
   /**
+   * Largest file of a vector format (SVG) sanitized, in bytes, checked before the sanitizer runs. A vector can
+   * hold a worker for its whole budget, so it has a lower cap than `maxBytes`. Defaults to `maxBytes`.
+   */
+  vectorMaxBytes?: number
+  /**
    * Answers a remote's transient failure (a timeout, a broken connection, 429 or a 5xx) as shed instead of
    * charged, so the address is not remembered as refused and the next request tries again. Off by default:
    * a link-mode token logo charges these. The item picture route turns it on.
@@ -130,6 +135,7 @@ export function createRemoteImageLoader({
   gate = createConcurrencyGate({ limit: REMOTE_IMAGE_CONCURRENCY }),
   timeoutMs = REMOTE_IMAGE_TIMEOUT_MS,
   maxBytes = REMOTE_IMAGE_MAX_BYTES,
+  vectorMaxBytes = maxBytes,
   shedTransientFailures = false,
   ttlMs = REMOTE_IMAGE_CACHE_TTL_MS,
   maxEntries = REMOTE_IMAGE_CACHE_MAX_ENTRIES,
@@ -212,6 +218,7 @@ export function createRemoteImageLoader({
     try {
       const fileExtension = extensionForFile(ext, raw)
       if (fileExtension === undefined) return refuse(cacheKey)
+      if (fileExtension === '.svg' && raw.length > vectorMaxBytes) return refuse(cacheKey)
       const attempt = await sanitizer.run({ bytes: raw, ext: fileExtension }, () => isWanted(cacheKey))
       if (attempt.status === 'sanitized') {
         remember(cacheKey, attempt.bytes)

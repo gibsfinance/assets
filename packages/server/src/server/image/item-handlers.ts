@@ -10,7 +10,7 @@ import { createConcurrencyGate, GATE_FULL } from './concurrency-gate'
 import { createRateLimiter } from './rate-limit'
 import { clientAddressOf } from './client-address'
 import { setImageSecurityHeaders } from './headers'
-import { createRemoteImageLoader, sharedSanitizer } from './remote-image'
+import { createRemoteImageLoader, REMOTE_IMAGE_MAX_BYTES, sharedSanitizer } from './remote-image'
 import { sanitizeWithPlace } from './sanitizer-pool'
 import { refuse } from './refusal'
 import { attributionHeaders } from './attribution'
@@ -52,7 +52,8 @@ const gate = createConcurrencyGate({ limit: ITEM_CONCURRENCY })
  * Largest item picture downloaded, in bytes. Link-mode token logos keep the shared 512 KB cap. A picture can
  * be far larger (Azuki #1 is 637 KB), so items get 8 MB. The memory bound is the sanitizer place limit: at most
  * `REMOTE_IMAGE_PLACES` files are held at once, so at most 8 x 8 MB = 64 MB of downloaded bytes wait at any time.
- * Decoding stays bounded by `MAX_INPUT_PIXELS`.
+ * Decoding stays bounded by `MAX_INPUT_PIXELS`. Only rasters get this cap: vectors are capped at 512 KB, see
+ * `itemRemoteImages`.
  */
 export const ITEM_PICTURE_MAX_BYTES = 8 * 1024 * 1024
 
@@ -65,6 +66,8 @@ const itemRemoteImages = createRemoteImageLoader({
   sanitizer: sharedSanitizer,
   fetchImpl: projectFetch as typeof fetch,
   maxBytes: ITEM_PICTURE_MAX_BYTES,
+  // A vector can hold the one sanitizer worker for its whole budget, so vectors keep the shared 512 KB cap.
+  vectorMaxBytes: REMOTE_IMAGE_MAX_BYTES,
   shedTransientFailures: true,
 })
 
