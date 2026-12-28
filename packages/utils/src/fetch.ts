@@ -3,6 +3,7 @@ import _ from 'lodash'
 import * as utils from './'
 import promiseLimit from 'promise-limit'
 import { failureLog } from './log'
+import { createGatewayScoreStore, outcomeOfFailure, outcomeOfResponse, type GatewayCandidate, type GatewayScoreStore } from './gateway-score'
 
 export const responseToBuffer = async (res: Response) => {
   if (!res.ok) {
@@ -240,24 +241,47 @@ export const urlToPossibleLocations = (url: string | URL, ipfsDomains: string[])
   return urls
 }
 
+/** Gateway scores for this process. The server loads them at the start of a collection pass and saves them at the end. */
+export const gatewayScores: GatewayScoreStore = createGatewayScoreStore()
+
+/** Pairs each location with its origin, and marks the ones on a retired gateway, which are tried last. */
+const candidatesOf = (urls: URL[], ipfsDomains: string[]): (GatewayCandidate & { url: URL })[] => {
+  const configuredOrigins = new Set(ipfsDomains.map((domain) => new URL(domain).origin))
+  return urls.map((url) => ({ url, origin: url.origin, retired: !configuredOrigins.has(url.origin) }))
+}
+
+/** True for an address that goes through the configured gateways, so its attempts are scored. */
+const isGatewayRouted = (url: URL, ipfsDomains: string[]): boolean => {
+  if (url.protocol === 'ipfs:') return true
+  return ipfsDomains.length > 0 && retiredGatewayToIpfs(url) !== null
+}
+
 const iterativeIpfsCompatableFetch = async (
   url: string | URL,
   options?: Parameters<typeof fetch>[1],
   ipfsDomains: string[] = [],
+  scores: GatewayScoreStore = gatewayScores,
 ) => {
   let lastErr: Error | null = null
   let lastRefusal: Response | null = null
-  const urls = urlToPossibleLocations(url, ipfsDomains)
-  for (const url of urls) {
+  const parsed = new URL(url)
+  const routed = isGatewayRouted(parsed, ipfsDomains)
+  const candidates = candidatesOf(urlToPossibleLocations(parsed, ipfsDomains), ipfsDomains)
+  // Only gateway addresses are ordered and scored; a plain address has one place and keeps its own history out of the table.
+  const attempts = routed ? scores.order(candidates) : candidates
+  for (const attempt of attempts) {
+    const startedMs = scores.now()
     try {
-      const response = await ipfsCompatableFetch(url, options)
+      const response = await ipfsCompatableFetch(attempt.url, options)
+      if (routed) scores.record(attempt.origin, outcomeOfResponse(response, scores.now() - startedMs))
       if (response.ok) return response
       // A gateway that answers 429, 403 or 5xx has not served the content, so the
       // next gateway gets the request. The last refusal is kept to hand back if
       // none of them can serve it.
       lastRefusal = response
-      failureLog('%o answered %o', url.toString(), response.status)
+      failureLog('%o answered %o', attempt.url.toString(), response.status)
     } catch (err) {
+      if (routed) scores.record(attempt.origin, outcomeOfFailure({ signal: options?.signal ?? undefined }))
       lastErr = err as Error
       failureLog(lastErr.message)
     }

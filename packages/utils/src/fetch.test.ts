@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { responseToBuffer, urlToPossibleLocations, retry, cacheResult, limitByTime, limitBy, cancelAllRequests, getLimiter, fetch as iterativeFetch } from './fetch'
+import { responseToBuffer, urlToPossibleLocations, retry, cacheResult, limitByTime, limitBy, cancelAllRequests, getLimiter, fetch as iterativeFetch, gatewayScores } from './fetch'
+import { createGatewayScoreStore, GATEWAY_FIRST_PAUSE_MS, GATEWAY_REFUSALS_BEFORE_PAUSE } from './gateway-score'
 
 describe('responseToBuffer', () => {
   it('returns buffer from successful response', async () => {
@@ -436,6 +437,7 @@ const makeOkResponse = (body = 'ok'): Response =>
 
 describe('fetch (iterativeIpfsCompatableFetch)', () => {
   beforeEach(() => {
+    gatewayScores.replace({})
     vi.stubGlobal('fetch', vi.fn())
   })
 
@@ -596,5 +598,121 @@ describe('fetch (iterativeIpfsCompatableFetch)', () => {
     expect(r1).toBe(responses[0])
     expect(r2).toBe(responses[1])
     expect(global.fetch).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('fetch gateway scoring', () => {
+  const FIRST = 'https://a.example/ipfs/'
+  const SECOND = 'https://b.example/ipfs/'
+  const FIRST_ORIGIN = 'https://a.example'
+  let clockMs = 1_800_000_000_000
+
+  /** A store whose clock the test moves by hand, so pauses end without waiting. */
+  const storeWithClock = () => createGatewayScoreStore({ now: () => clockMs })
+
+  /** The address each call to fetch was made to, in order. */
+  const calledUrls = () => vi.mocked(global.fetch).mock.calls.map((call) => call[0].toString())
+
+  /**
+   * Makes the first gateway the preferred one by serving one request from it at no cost, then
+   * lets the test make it fail. The second gateway answers after 100 ms, so the first stays ahead.
+   */
+  const preferFirstThenFail = async (store: ReturnType<typeof storeWithClock>, failure: () => Promise<Response>) => {
+    let firstHealthy = true
+    vi.mocked(global.fetch).mockImplementation(async (input) => {
+      if (input.toString().startsWith(FIRST)) return firstHealthy ? makeOkResponse('first') : failure()
+      clockMs += 100
+      return makeOkResponse('second')
+    })
+    await iterativeFetch('ipfs://QmWarmUp', undefined, [FIRST, SECOND], store)
+    firstHealthy = false
+  }
+
+  beforeEach(() => {
+    clockMs = 1_800_000_000_000
+    vi.stubGlobal('fetch', vi.fn())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('stops asking a gateway after the refusal limit, until its pause ends', async () => {
+    const store = storeWithClock()
+    await preferFirstThenFail(store, async () => new Response('busy', { status: 429 }))
+    for (let request = 0; request < GATEWAY_REFUSALS_BEFORE_PAUSE; request += 1) {
+      await iterativeFetch(`ipfs://QmRefuse${request}`, undefined, [FIRST, SECOND], store)
+    }
+    expect(store.snapshot()[FIRST_ORIGIN]).toMatchObject({ refusalsInRow: GATEWAY_REFUSALS_BEFORE_PAUSE, pauseMs: GATEWAY_FIRST_PAUSE_MS })
+
+    vi.mocked(global.fetch).mockClear()
+    await iterativeFetch('ipfs://QmSkipped', undefined, [FIRST, SECOND], store)
+    expect(calledUrls()).toEqual([`${SECOND}QmSkipped`])
+
+    clockMs += GATEWAY_FIRST_PAUSE_MS
+    vi.mocked(global.fetch).mockClear()
+    await iterativeFetch('ipfs://QmTrial', undefined, [FIRST, SECOND], store)
+    expect(calledUrls()[0]).toBe(`${FIRST}QmTrial`)
+  })
+
+  it('never counts a 404 against a gateway, so it keeps its place first', async () => {
+    const store = storeWithClock()
+    await preferFirstThenFail(store, async () => new Response('missing', { status: 404 }))
+    for (let request = 0; request < GATEWAY_REFUSALS_BEFORE_PAUSE * 3; request += 1) {
+      await iterativeFetch(`ipfs://QmMissing${request}`, undefined, [FIRST, SECOND], store)
+    }
+    expect(store.snapshot()[FIRST_ORIGIN]).toMatchObject({ refusalsInRow: 0, refusedCount: 0, pausedUntilMs: 0 })
+
+    vi.mocked(global.fetch).mockClear()
+    await iterativeFetch('ipfs://QmAfterMisses', undefined, [FIRST, SECOND], store)
+    expect(calledUrls()[0]).toBe(`${FIRST}QmAfterMisses`)
+  })
+
+  it('counts connection failures against a gateway', async () => {
+    const store = storeWithClock()
+    await preferFirstThenFail(store, async () => {
+      throw new TypeError('fetch failed')
+    })
+    for (let request = 0; request < GATEWAY_REFUSALS_BEFORE_PAUSE; request += 1) {
+      await iterativeFetch(`ipfs://QmDown${request}`, undefined, [FIRST, SECOND], store)
+    }
+    vi.mocked(global.fetch).mockClear()
+    await iterativeFetch('ipfs://QmNext', undefined, [FIRST, SECOND], store)
+    expect(calledUrls()).toEqual([`${SECOND}QmNext`])
+  })
+
+  it('does not count an abandoned request against any gateway', async () => {
+    const store = storeWithClock()
+    const controller = new AbortController()
+    controller.abort()
+    for (let request = 0; request < GATEWAY_REFUSALS_BEFORE_PAUSE * 2; request += 1) {
+      await expect(iterativeFetch(`ipfs://QmAbandoned${request}`, { signal: controller.signal }, [FIRST, SECOND], store)).rejects.toThrow()
+    }
+    expect(store.snapshot()).toEqual({})
+  })
+
+  it('tries a retired public address after the configured gateways', async () => {
+    const store = storeWithClock()
+    vi.mocked(global.fetch).mockResolvedValue(makeOkResponse('served'))
+    await iterativeFetch('https://ipfs.io/ipfs/QmRetired/a.png', undefined, [FIRST], store)
+    expect(calledUrls()).toEqual([`${FIRST}QmRetired/a.png`])
+  })
+
+  it('leaves a plain address out of the table', async () => {
+    const store = storeWithClock()
+    vi.mocked(global.fetch).mockResolvedValue(new Response('missing', { status: 404 }))
+    await iterativeFetch('https://plain.example/logo.png', undefined, [FIRST], store)
+    await iterativeFetch('https://plain.example/logo.png', undefined, [], store)
+    expect(store.snapshot()).toEqual({})
+  })
+
+  it('records the time a served answer took', async () => {
+    const store = storeWithClock()
+    vi.mocked(global.fetch).mockImplementation(async () => {
+      clockMs += 250
+      return makeOkResponse('served')
+    })
+    await iterativeFetch('ipfs://QmTimed', undefined, [FIRST], store)
+    expect(store.snapshot()[FIRST_ORIGIN]).toMatchObject({ servedCount: 1, averageMs: 250 })
   })
 })

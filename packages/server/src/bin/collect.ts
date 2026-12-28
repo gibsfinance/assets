@@ -11,6 +11,8 @@ import { isRefreshEnabled, refreshSubmodulesForProviders } from '../submodule-re
 import { publishAfterCollection } from '../ipfs/after-collection'
 import { publishImagesWithSettings, publishListsWithSettings, publishingLock } from './ipfs-publishers'
 import { insertCollectPass } from '../db/collect-pass'
+import { persistGatewayScores, restoreGatewayScores } from '../db/gateway-scores'
+import { gatewayScores } from '@gibs/utils/fetch'
 import {
   intervalSecondsFrom,
   recordCollectPass,
@@ -49,6 +51,8 @@ async function runCollect() {
       await refreshSubmodulesForProviders(paths.submodules, providerList, console.log)
     }
     await db.migrate()
+    // Gateways paused by an earlier pass stay paused. A failed load starts this pass with none.
+    await restoreGatewayScores(gatewayScores, { log: console.log })
     await db.purgeExpiredCache().catch(_.noop)
     passResult = await collect.main(providerList, logger, concurrency)
     // Publishing never throws; a failure is logged and the next pass runs as usual.
@@ -67,6 +71,7 @@ async function runCollect() {
       { startedAt, endedAt: new Date(), intervalSeconds, ...passResult, crashed, ipfs },
       { write: insertCollectPass, log: console.log },
     )
+    await persistGatewayScores(gatewayScores, { log: console.log })
     memory.stop()
     memory.reportNow()
     await cleanup()

@@ -756,3 +756,25 @@ Each served token list, each stored raster logo and one NOTICE file can be publi
 - **Pin names and the file check.** Pinata reads a `/` in a pin name as a folder. `ipfs/pin-name.ts` (`sanitizePinName`) turns each `/` into `:`, for lists, images and the notice alike. `assertPinataAnswerIsFile` (`image-store/ipfs.ts`) requires a one-block file (at most 262,144 bytes) to come back with `rawCidFromSha256` (`ipfs/cid.ts`) of its digest, and records nothing otherwise.
 - **Shared Pinata account.** Staging and production share one account, and staging's key may not unpin. Nothing unpins automatically, so both environments do the same work and neither removes the other's pins. Only the manual `ipfs unpin-orphans --no-dry-run` unpins; a refused unpin (HTTP 403) is a failure that names the right, and keeps the row pinned. See `packages/docs/src/content/docs/self-hosting/ipfs.md`.
 - **One run at a time.** Every pinning or unpinning run holds the Postgres session advisory lock `4781961273708451737` (`ipfs/publish-lock.ts`, one dedicated connection); a manual run that finds it held exits 3 with `{ skipped: "locked" }`, a collection pass logs and skips, and dry runs take no lock.
+
+## IPFS gateway scoring
+
+Every fetch of an `ipfs:` address, and of an address on a retired public gateway, tries the configured gateways in
+an order that learns from the answers (`packages/utils/src/gateway-score.ts`, the shared fetch in `fetch.ts`).
+- **What counts.** A served answer (its time feeds an average), and a gateway refusal: HTTP 429, 403, any 5xx, or a
+  connection failure or timeout. A 404 or any other answer is about the file, so it changes nothing. A request the caller
+  abandoned changes nothing either.
+- **Order.** Gateways in a pause are skipped. A gateway whose pause has just ended gets its trial first in its group.
+  Configured gateways come before retired hosts, and each group is sorted by score: response time divided by reliability.
+  Reliability is a smoothed served share that recovers toward 1 with a one-hour half-life, so a demoted gateway is tried
+  again. When every gateway is paused, only the one whose pause ends first is tried.
+- **Pauses.** Three refusals in a row pause a gateway for 15 minutes. A refusal after the pause ends doubles it, up to 48
+  hours. A served answer resets the gateway. The three-refusal limit keeps one bad moment from dropping a gateway.
+- **Persistence.** The collector loads the `ipfs_gateway_score` table at the start of a pass (`bin/collect.ts`, after
+  migrations) and saves it at the end. The server process uses the same in-memory scorer for its own shared fetch, but
+  it does not load or save the table: its traffic is small, and the collector is the heavy user. A failed load or save is
+  logged and the pass carries on.
+- **Retired hosts** and the private-address guard keep their existing behaviour. The scorer only changes the order and
+  the skipping.
+- **Tests.** Scoring is pure and tested without timers or a database. The fetch tests pass their own store with a fake
+  clock. `db/gateway-scores.ts` maps rows and runs the two queries through the drizzle harness.
