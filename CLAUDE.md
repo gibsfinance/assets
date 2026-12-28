@@ -133,6 +133,11 @@ falls back to the default.
 | `DOCS_HOSTNAMES` | empty (off) | comma-separated host names that get the documentation site instead of the application (see "Documentation Site") |
 | `SOLANA_RPC_URL` | `https://api.mainnet-beta.solana.com` | `solana-metadata`: JSON-RPC address that reads mint accounts; may carry a key, so never logged; an address that is not http or https falls back to the default |
 | `SOLANA_RPC_INTERVAL_MS` | `250` | `solana-metadata`: gap between JSON-RPC requests, in milliseconds |
+| `BILLING_PAY_TO` | unset (billing off) | billing: EVM address that receives top-ups; setting it turns billing on (`billing/settings.ts`) |
+| `BILLING_NETWORK` | `base-sepolia` | billing: `base-sepolia` (test network) or `base`; any other value stops start-up |
+| `BILLING_FACILITATOR_URL` | `https://x402.org/facilitator` on `base-sepolia`, none on `base` | billing: x402 facilitator; required on `base` when billing is on |
+| `BILLING_RPC_URL` | none | billing: chain address for `start:billing apply`, which reads whether an authorisation was used |
+| `BILLING_DOLLARS_PER_CREDIT`, `BILLING_SLOT_MONTHLY_DOLLARS`, `BILLING_SLOT_ITEM_CAP`, `BILLING_SLOT_BYTE_CAP` | `1`, `10`, `10000`, `1073741824` | billing: PLACEHOLDER prices and caps until the owner sets them; nothing charges from them yet |
 
 Every setting except a secret can instead be written in the `IMAGE_STORE` JSON; a secret is read from the environment
 only and the JSON form refuses it. The docs site page `packages/docs/src/content/docs/self-hosting/` has the full reference with examples.
@@ -778,3 +783,16 @@ an order that learns from the answers (`packages/utils/src/gateway-score.ts`, th
   the skipping.
 - **Tests.** Scoring is pure and tested without timers or a database. The fetch tests pass their own store with a fake
   clock. `db/gateway-scores.ts` maps rows and runs the two queries through the drizzle harness.
+
+## Billing
+
+Account credit bought with x402 payments. Operator guide: `packages/docs/src/content/docs/self-hosting/billing.md`; API
+guide: `packages/docs/src/content/docs/api-reference/account-and-billing.md`.
+- **Code.** `billing/` (settings, sign-in, top-up, the store and its Postgres adapter, pending-credit writes) and
+  `server/account` and `server/billing` (the routes). `bin/billing.ts` is the operator command (`start:billing list|apply`).
+- **Off by default.** `BILLING_PAY_TO` unset: the sign-in routes work and `/billing/top-up` answers 503.
+- **Order matters.** A payment is written as `pending` before it settles, and a settled payment is credited in its own
+  step. A crash between the two leaves a row that `start:billing apply` resolves. Never credit before the row is settled.
+- **Tests.** The Postgres adapter runs only when `BILLING_TEST_DATABASE_URL` is set, and then applies every migration
+  first (`billing/postgres-store.database.test.ts`). Without it the suite skips those tests.
+- **Later.** Smart-account wallets are not recognised yet; prices and caps are placeholders; the daily slot charge is not built.
