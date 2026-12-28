@@ -234,10 +234,17 @@
       "breakpoints": true
     },
     {
-      "idx": 34,
+      "idx": 33,
       "version": "7",
       "when": 1798421467423,
-      "tag": "0034_account_grace_and_pin_standard",
+      "tag": "0033_account_grace_and_pin_standard",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798423459300,
+      "tag": "0034_item_event_progress",
       "breakpoints": true
     }
   ]

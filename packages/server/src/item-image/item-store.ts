@@ -4,13 +4,14 @@
  * chain or the metadata is asked again.
  *
  * - Hot: an item asked for more than `hotRequestThreshold` times within `hotWindowMs` is stored. Hot storage keeps
- *   `hotMaxItems` pictures and evicts the least recently requested first.
+ *   at most `hotMaxItems` pictures and `hotMaxBytes` bytes, and evicts the least recently requested first while
+ *   either bound is passed. A picture over `hotMaxBytes` on its own is not stored as hot.
  * - Pinned: every item of a pinned contract is stored on its first request, and never evicted. Pinned storage has
  *   its own bound, `pinnedMaxItems`; past it a new pinned picture is not stored, and the request is proxied.
  *
  * Stored files are left in the image store when a row goes; `images gc` removes them once no row names them.
  */
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm'
 import config from '../../config'
 import { getDrizzle, type DrizzleDB } from '../db/drizzle'
 import * as s from '../db/schema'
@@ -21,6 +22,30 @@ import type { ItemImageRequest } from './item-image'
 /** An item request with its token number. Collection pictures have none and are never stored. */
 export type StoredItemRequest = ItemImageRequest & { tokenNumber: bigint }
 import { createRequestCounter } from './request-counter'
+
+/**
+ * How long a stored item's last request time is kept as written. A request inside this window does not write
+ * again, so a busy item costs one write per window. Eviction order is therefore exact to this window, not to the
+ * request: an item served often is never older than the window in the store.
+ */
+export const ITEM_TOUCH_INTERVAL_MS = 5 * 60 * 1000
+
+/** Hot rows read per eviction step. Eviction reads the oldest rows in steps of this size until the bounds hold. */
+const EVICTION_BATCH_ROWS = 100
+
+/** A hot row as eviction sees it: its key and its size, oldest first. */
+export interface HotRow {
+  chainId: number
+  contract: string
+  tokenNumber: string
+  byteSize: number
+}
+
+/** The hot storage totals the bounds are checked against. */
+export interface HotTotals {
+  count: number
+  bytes: number
+}
 
 /** A picture read back from the store, ready to send. */
 export interface StoredPicture {
@@ -34,7 +59,11 @@ export interface ItemStoreSettings {
   hotRequestThreshold: number
   hotWindowMs: number
   hotMaxItems: number
+  /** Most bytes the hot pictures may hold together. Pinned pictures do not count. */
+  hotMaxBytes: number
   pinnedMaxItems: number
+  /** A stored item's last request time is written only when the stored value is older than this. */
+  touchIntervalMs: number
 }
 
 /** What {@link createItemStore} needs. Tests pass fakes. */
@@ -85,14 +114,40 @@ export function normalizeContract(address: string): string {
 }
 
 /**
- * How many hot items must go to bring the hot count within its bound.
+ * The hot rows to evict, oldest first, until the count and the bytes are both within their bounds.
  *
- * @param hotCount Hot items stored now.
- * @param maxItems The hot bound.
- * @returns The number to evict; zero when the store is within bound.
+ * @param rows Hot rows, least recently requested first.
+ * @param totals The hot count and bytes now.
+ * @param bounds The hot item and byte bounds.
+ * @returns The rows to delete, in the order given; empty when the store is within both bounds.
  */
-export function hotExcess(hotCount: number, maxItems: number): number {
-  return Math.max(0, hotCount - maxItems)
+export function chooseHotEvictions(
+  rows: readonly HotRow[],
+  totals: HotTotals,
+  bounds: { maxItems: number; maxBytes: number },
+): HotRow[] {
+  const victims: HotRow[] = []
+  let count = totals.count
+  let bytes = totals.bytes
+  for (const row of rows) {
+    if (count <= bounds.maxItems && bytes <= bounds.maxBytes) break
+    victims.push(row)
+    count -= 1
+    bytes -= row.byteSize
+  }
+  return victims
+}
+
+/**
+ * Whether a stored item's last request time is old enough to write again.
+ *
+ * @param lastRequestedAtMs The stored time, in milliseconds.
+ * @param nowMs The current time, in milliseconds.
+ * @param intervalMs The window from {@link ITEM_TOUCH_INTERVAL_MS}.
+ * @returns True when the stored time is at least one window old.
+ */
+export function needsTouch(lastRequestedAtMs: number, nowMs: number, intervalMs: number): boolean {
+  return nowMs - lastRequestedAtMs >= intervalMs
 }
 
 /**
@@ -115,12 +170,22 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
     )
   const contractRows = (chainId: number, contract: string) =>
     and(eq(s.itemImage.chainId, chainId), eq(s.itemImage.contract, contract))
-  const countWithReason = async (reason: 'hot' | 'pinned'): Promise<number> => {
+  const countWithReason = async (reason: 'pinned'): Promise<number> => {
     const [row] = await database
       .select({ count: sql<number>`count(*)::int` })
       .from(s.itemImage)
       .where(eq(s.itemImage.reason, reason))
     return row.count
+  }
+  const hotTotals = async (): Promise<HotTotals> => {
+    const [row] = await database
+      .select({
+        count: sql<number>`count(*)::int`,
+        bytes: sql<string>`coalesce(sum(${s.itemImage.byteSize}), 0)::text`,
+      })
+      .from(s.itemImage)
+      .where(eq(s.itemImage.reason, 'hot'))
+    return { count: row.count, bytes: Number(row.bytes) }
   }
 
   const isPinned = async (chainId: number, contract: string): Promise<boolean> => {
@@ -165,15 +230,44 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
       })
   }
 
-  /** Removes the least recently requested hot items beyond the hot bound. Pinned rows are never candidates. */
+  /** Removes the least recently requested hot rows until the count and the bytes are within their bounds. */
   const evictHot = async (): Promise<void> => {
-    const excess = hotExcess(await countWithReason('hot'), settings.hotMaxItems)
-    if (excess === 0) return
-    const key = sql`${s.itemImage.chainId}, ${s.itemImage.contract}, ${s.itemImage.tokenNumber}`
-    await database.execute(
-      sql`DELETE FROM ${s.itemImage} WHERE ${s.itemImage.reason} = 'hot' AND (${key}) IN (SELECT ${key} FROM ${s.itemImage} WHERE ${s.itemImage.reason} = 'hot' ORDER BY ${s.itemImage.lastRequestedAt} ASC LIMIT ${excess})`,
-    )
-    log('item store: evicted %d hot item(s)', excess)
+    const bounds = { maxItems: settings.hotMaxItems, maxBytes: settings.hotMaxBytes }
+    let totals = await hotTotals()
+    while (totals.count > bounds.maxItems || totals.bytes > bounds.maxBytes) {
+      const rows = await database
+        .select({
+          chainId: s.itemImage.chainId,
+          contract: s.itemImage.contract,
+          tokenNumber: s.itemImage.tokenNumber,
+          byteSize: s.itemImage.byteSize,
+        })
+        .from(s.itemImage)
+        .where(eq(s.itemImage.reason, 'hot'))
+        .orderBy(asc(s.itemImage.lastRequestedAt))
+        .limit(EVICTION_BATCH_ROWS)
+      const victims = chooseHotEvictions(
+        rows.map((row) => ({ ...row, byteSize: Number(row.byteSize) })),
+        totals,
+        bounds,
+      )
+      // No victim means no hot row is left to take (a race with another writer): stop rather than loop.
+      if (victims.length === 0) return
+      // The reason check keeps this delete to hot rows even if a row changed reason after it was read.
+      await database
+        .delete(s.itemImage)
+        .where(
+          and(
+            eq(s.itemImage.reason, 'hot'),
+            or(...victims.map((victim) => itemRow(victim.chainId, victim.contract, BigInt(victim.tokenNumber)))),
+          ),
+        )
+      totals = {
+        count: totals.count - victims.length,
+        bytes: totals.bytes - victims.reduce((sum, victim) => sum + victim.byteSize, 0),
+      }
+      log('item store: evicted %d hot item(s)', victims.length)
+    }
   }
 
   const storeOffered = async (request: StoredItemRequest, picture: StoredPicture): Promise<void> => {
@@ -186,6 +280,8 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
     // The count includes this request. Stored once it is more than the threshold, never at or below it.
     const count = counter.record(`${request.chainId}:${contract}:${request.tokenNumber}`)
     if (count <= settings.hotRequestThreshold) return
+    // A picture larger than the whole hot bound would be evicted at once, so it is not stored.
+    if (picture.bytes.byteLength > settings.hotMaxBytes) return
     await writePicture(request, picture, 'hot')
     await evictHot()
   }
@@ -204,10 +300,12 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
           log('item store: file for a stored item is missing, proxying it')
           return null
         }
-        await database
-          .update(s.itemImage)
-          .set({ lastRequestedAt: new Date(now()) })
-          .where(itemRow(request.chainId, normalizeContract(request.address), request.tokenNumber))
+        if (needsTouch(row.lastRequestedAt.getTime(), now(), settings.touchIntervalMs)) {
+          await database
+            .update(s.itemImage)
+            .set({ lastRequestedAt: new Date(now()) })
+            .where(itemRow(request.chainId, normalizeContract(request.address), request.tokenNumber))
+        }
         return { mediaType: row.contentType, bytes }
       } catch (error) {
         log('item store: read failed, proxying the item: %s', String(error))
@@ -287,7 +385,9 @@ export function itemStore(): ItemStore {
       hotRequestThreshold: config.itemHotRequestThreshold,
       hotWindowMs: config.itemHotWindowMinutes * 60 * 1000,
       hotMaxItems: config.itemHotMaxItems,
+      hotMaxBytes: config.itemHotMaxBytes,
       pinnedMaxItems: config.itemPinnedMaxItems,
+      touchIntervalMs: ITEM_TOUCH_INTERVAL_MS,
     },
   })
   return shared

@@ -2,7 +2,8 @@
  * @module item-image/standards
  * Works out which item standard a contract follows. ERC-721, ERC-1155, ERC-3525 and ERC-6909 are
  * found through their ERC-165 answers. ERC-404 has no interface id, so it is found when the contract
- * does not answer ERC-165 and does answer `decimals()`. DN404 and ERC-7631 are not detected.
+ * does not answer ERC-165, answers `decimals()` (as an ERC-20 does too) and answers for token 1 the way an ERC-721
+ * does (`ownerOf` or `tokenURI`), which an ERC-20 never does. DN404 and ERC-7631 are not detected.
  */
 
 /** Interface ids, from the EIP text (each is the XOR of its function selectors). */
@@ -36,14 +37,16 @@ export interface StandardProbes {
   supportsInterface: SupportsInterface
   /** Whether the contract answers `decimals()`. A revert counts as no. */
   hasDecimals: () => Promise<boolean>
+  /** Whether the contract answers `ownerOf(1)` or `tokenURI(1)`. A revert on both counts as no. */
+  hasTokenOneBehaviour: () => Promise<boolean>
 }
 
 /**
  * Detect the item standard. A contract that answers ERC-165 with a true to the invalid id is not
  * detected at all: its answers cannot be trusted. A contract without ERC-165 is ERC-404 when it
  * answers `decimals()`. Whether it really serves items is decided by its token read.
- * shortcut: `decimals()` alone does not prove ERC-404 (an ERC-20 passes too), so an ERC-20 gets a
- * token read that reverts and is answered as not-found; add an `ownerOf` probe if that costs too much.
+ * `decimals()` alone does not prove ERC-404 (an ERC-20 answers it too), so the ERC-721 answers are asked as well.
+ * shortcut: a contract whose token 1 is not minted yet is not detected, because both reads revert for it.
  *
  * @param probes The contract questions detection asks.
  * @returns The standard, or null when none is detected.
@@ -51,8 +54,12 @@ export interface StandardProbes {
 export async function detectItemStandard({
   supportsInterface,
   hasDecimals,
+  hasTokenOneBehaviour,
 }: StandardProbes): Promise<ItemStandard | null> {
-  if (!(await supportsInterface(INTERFACE_IDS.erc165))) return (await hasDecimals()) ? 'erc404' : null
+  if (!(await supportsInterface(INTERFACE_IDS.erc165))) {
+    const isErc404 = (await hasDecimals()) && (await hasTokenOneBehaviour())
+    return isErc404 ? 'erc404' : null
+  }
   if (await supportsInterface(INTERFACE_IDS.invalid)) return null
   if (await supportsInterface(INTERFACE_IDS.erc721)) return 'erc721'
   if (await supportsInterface(INTERFACE_IDS.erc1155)) return 'erc1155'

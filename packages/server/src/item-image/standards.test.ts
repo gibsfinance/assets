@@ -7,10 +7,11 @@ const contractSupporting =
   async (id: string) =>
     ids.includes(id)
 
-/** Probes for a contract with the listed ids and a `decimals()` answer. */
-const probesFor = (ids: string[], decimals = false): StandardProbes => ({
+/** Probes for a contract with the listed ids, a `decimals()` answer and an answer for token 1. */
+const probesFor = (ids: string[], decimals = false, tokenOne = false): StandardProbes => ({
   supportsInterface: contractSupporting(...ids),
   hasDecimals: async () => decimals,
+  hasTokenOneBehaviour: async () => tokenOne,
 })
 
 describe('detectItemStandard', () => {
@@ -32,8 +33,16 @@ describe('detectItemStandard', () => {
     expect(await detectItemStandard(probesFor([INTERFACE_IDS.erc165, INTERFACE_IDS.erc6909]))).toBe('erc6909')
   })
 
-  it('detects ERC-404 when there is no ERC-165 and the contract answers decimals', async () => {
-    expect(await detectItemStandard(probesFor([], true))).toBe('erc404')
+  it('detects ERC-404 when there is no ERC-165, the contract answers decimals and answers for token 1 like ERC-721', async () => {
+    expect(await detectItemStandard(probesFor([], true, true))).toBe('erc404')
+  })
+
+  it('does not call a plain ERC-20 ERC-404: decimals alone, with no token-one answer, is not enough', async () => {
+    expect(await detectItemStandard(probesFor([], true, false))).toBeNull()
+  })
+
+  it('does not call a contract ERC-404 when token 1 answers but there are no decimals', async () => {
+    expect(await detectItemStandard(probesFor([], false, true))).toBeNull()
   })
 
   it('detects nothing without ERC-165 support and without decimals', async () => {
@@ -41,7 +50,11 @@ describe('detectItemStandard', () => {
   })
 
   it('detects nothing when the contract answers true to the invalid id', async () => {
-    const everything = { supportsInterface: async () => true, hasDecimals: async () => true }
+    const everything = {
+      supportsInterface: async () => true,
+      hasDecimals: async () => true,
+      hasTokenOneBehaviour: async () => false,
+    }
     expect(await detectItemStandard(everything)).toBeNull()
   })
 
@@ -55,7 +68,11 @@ describe('detectItemStandard', () => {
       asked.push(id)
       return id === INTERFACE_IDS.erc165 || id === INTERFACE_IDS.erc721
     }
-    await detectItemStandard({ supportsInterface: recording, hasDecimals: async () => false })
+    await detectItemStandard({
+      supportsInterface: recording,
+      hasDecimals: async () => false,
+      hasTokenOneBehaviour: async () => false,
+    })
     expect(asked).toEqual([INTERFACE_IDS.erc165, INTERFACE_IDS.invalid, INTERFACE_IDS.erc721])
   })
 
@@ -67,6 +84,7 @@ describe('detectItemStandard', () => {
         asked = true
         return true
       },
+      hasTokenOneBehaviour: async () => false,
     }
     await detectItemStandard(probes)
     expect(asked).toBe(false)

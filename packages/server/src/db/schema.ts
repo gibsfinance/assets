@@ -1019,3 +1019,12 @@ export const itemPinnedContract = pgTable(
   },
   (table) => [primaryKey({ columns: [table.chainId, table.contract] })],
 )
+
+/**
+ * How far each chain's item invalidation has read its event logs. A chain with no row starts at the head on its
+ * first pass, so no history is scanned.
+ */
+export const itemEventProgress = pgTable('item_event_progress', {
+  chainId: integer('chain_id').primaryKey().notNull(),
+  lastCheckedBlock: bigint('last_checked_block', { mode: 'number' }).notNull(),
+})

@@ -1,7 +1,7 @@
 import sharp from 'sharp'
 import type { FormatEnum } from 'sharp'
 import { ImageRejectedError } from './image-rejected'
-import { UNTRUSTED_INPUT } from './untrusted-input'
+import { UNTRUSTED_ANIMATED_INPUT, UNTRUSTED_INPUT } from './untrusted-input'
 import { sanitizeSvgDocument } from './svg-sanitize'
 
 export { SvgRejectedError, decodeCharacterReferences, isScriptUri } from './svg-sanitize'
@@ -45,6 +45,19 @@ export async function sanitizeImage(image: Buffer, ext: string): Promise<Buffer>
   return sanitizeRaster(image, ext)
 }
 
+/**
+ * The decode limit for an animated file. sharp checks every frame against the pixel limit, so the frame size is
+ * read first under `UNTRUSTED_INPUT` (a header read, no pixel decoded) and then the whole animation is allowed up
+ * to `MAX_ANIMATED_INPUT_PIXELS`. A frame over the per-frame cap throws here.
+ *
+ * @param image The file's bytes.
+ * @returns The options for the animated decode.
+ */
+async function animatedDecodeLimits(image: Buffer): Promise<typeof UNTRUSTED_ANIMATED_INPUT> {
+  await sharp(image, UNTRUSTED_INPUT).metadata()
+  return UNTRUSTED_ANIMATED_INPUT
+}
+
 /** Re-encode a raster image through sharp to strip metadata and embedded payloads. */
 async function sanitizeRaster(image: Buffer, ext: string): Promise<Buffer> {
   const format = RASTER_FORMATS[ext]
@@ -52,8 +65,10 @@ async function sanitizeRaster(image: Buffer, ext: string): Promise<Buffer> {
     throw new ImageRejectedError(`raster rejected: there is no re-encoder for ${ext}, so it cannot be cleaned`)
   }
 
+  const animated = ANIMATED_RASTER_EXTENSIONS.has(ext)
   try {
-    return await sharp(image, { ...UNTRUSTED_INPUT, animated: ANIMATED_RASTER_EXTENSIONS.has(ext) })
+    const limits = animated ? await animatedDecodeLimits(image) : UNTRUSTED_INPUT
+    return await sharp(image, { ...limits, animated })
       .rotate() // Auto-rotate based on EXIF, then strip EXIF
       .toFormat(format)
       .toBuffer()

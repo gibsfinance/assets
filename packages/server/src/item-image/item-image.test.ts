@@ -294,6 +294,12 @@ describe('createItemImageService, standards and collection pictures', () => {
     expect(answer).toMatchObject({ kind: 'image', mediaType: 'image/png' })
   })
 
+  it('does not serve a plain ERC-20 as ERC-404: decimals answers, but token 1 answers neither ownerOf nor tokenURI', async () => {
+    const readContract = contractWith({ supports: [], decimals: ok(18), tokenUri: reverted })
+    const answer = await createItemImageService(dependenciesWith({ readContract }))(REQUEST)
+    expect(answer.kind).not.toBe('image')
+  })
+
   it('serves an ERC-3525 token through tokenURI', async () => {
     const readContract = contractWith({
       supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc3525],
