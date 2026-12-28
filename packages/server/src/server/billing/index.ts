@@ -44,7 +44,7 @@ export type BillingRouterOptions = {
  *
  * @param req - The incoming request.
  */
-const adapterOf = (req: Request): HTTPAdapter => ({
+export const adapterOf = (req: Request): HTTPAdapter => ({
   getHeader: (name) => req.get(name) ?? undefined,
   getMethod: () => req.method,
   getPath: () => TOP_UP_PATH,
@@ -61,6 +61,23 @@ const adapterOf = (req: Request): HTTPAdapter => ({
  */
 const sendInstructions = (res: Response, response: HTTPResponseInstructions): void => {
   res.status(response.status).set(response.headers).set('cache-control', 'no-store').json(response.body)
+}
+
+/** What x402 answers for one request, before any payment is verified. */
+type ProcessResult = Awaited<ReturnType<x402HTTPResourceServer['processHTTPRequest']>>
+
+/**
+ * Answers a request that did not verify: the payment request, or a 500 when the route has no price.
+ *
+ * @param res - The response to write to.
+ * @param result - What x402 answered for the request.
+ */
+const answerUnpaid = (res: Response, result: ProcessResult): void => {
+  if (result.type === 'payment-error') {
+    sendInstructions(res, result.response)
+    return
+  }
+  res.status(500).set('cache-control', 'no-store').json({ error: 'top-up route has no price' })
 }
 
 /**
@@ -217,20 +234,13 @@ export const createBillingRouter = (options: BillingRouterOptions): Router => {
         paymentHeader,
       }
       const result = await httpServer.processHTTPRequest(context)
-      if (result.type === 'no-payment-required') {
-        res.status(500).set('cache-control', 'no-store').json({ error: 'top-up route has no price' })
-        return
-      }
-      if (result.type === 'payment-error') {
-        sendInstructions(res, result.response)
+      // Without a signature nothing can verify, so the request is answered as the challenge.
+      if (key === null || result.type !== 'payment-verified') {
+        answerUnpaid(res, result)
         return
       }
       // USDC has six decimals, so its atomic amount is already micro-dollars.
       const amountMicroDollars = Number(result.paymentRequirements.amount)
-      if (key === null) {
-        res.status(400).set('cache-control', 'no-store').json({ error: 'payment has no authorization' })
-        return
-      }
       const recorded = await recordAuthorization({
         store,
         row: { ...key, walletAddress, amountMicroDollars },

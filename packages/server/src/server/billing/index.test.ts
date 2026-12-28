@@ -9,7 +9,25 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { createMemoryBillingStore } from '../../billing/__testing__/memory-store'
 import type { BillingSettings } from '../../billing/settings'
 import { createSession } from '../../billing/sign-in'
-import { createBillingRouter } from '.'
+import type { CreditRetryOptions } from '../../billing/pending-credit'
+import { TOP_UP_PATH } from '../../billing/top-up'
+import { adapterOf, createBillingRouter } from '.'
+
+describe('adapterOf', () => {
+  it('reads the method, path, address and headers of the request it wraps', () => {
+    const req = {
+      method: 'POST',
+      protocol: 'https',
+      originalUrl: '/billing/top-up?amount=5',
+      get: (name: string) => (name === 'host' ? 'gib.test' : undefined),
+    } as unknown as Parameters<typeof adapterOf>[0]
+    const adapter = adapterOf(req)
+    expect(adapter.getMethod()).toBe('POST')
+    expect(adapter.getPath()).toBe(TOP_UP_PATH)
+    expect(adapter.getUrl()).toBe('https://gib.test/billing/top-up?amount=5')
+    expect(adapter.getHeader('x-missing')).toBeUndefined()
+  })
+})
 
 /**
  * The top-up route against a fake facilitator: no network, no funds. The payer signs a real EIP-3009
@@ -53,6 +71,7 @@ const appWith = (input: {
   settings?: BillingSettings
   facilitator?: FacilitatorClient
   createServer?: (value: { payTo: string; facilitator: FacilitatorClient }) => x402HTTPResourceServer
+  creditRetry?: CreditRetryOptions
 }) => {
   const app = express()
   app.use(
@@ -62,6 +81,7 @@ const appWith = (input: {
       settings: input.settings ?? settingsWith({}),
       createFacilitator: () => input.facilitator ?? fakeFacilitator(),
       createServer: input.createServer,
+      creditRetry: input.creditRetry,
     }),
   )
   return app
@@ -206,5 +226,62 @@ describe('POST /billing/top-up', () => {
     const response = await request(app).post('/billing/top-up?amount=5').set('Cookie', cookie)
     expect(response.status).toBe(500)
     expect(store.ledger).toHaveLength(0)
+  })
+
+  it('answers 500 with the receipt when a settled payment cannot be credited on a resend', async () => {
+    const memory = createMemoryBillingStore()
+    const store = {
+      ...memory,
+      creditSettledPayment: async () => {
+        throw new Error('database is down')
+      },
+    }
+    const app = appWith({ store, creditRetry: { attempts: 1, retryDelayMs: 0 } })
+    const cookie = await signedInCookie(memory)
+    const challenge = await request(app).post('/billing/top-up?amount=5').set('Cookie', cookie)
+    const header = await paymentHeaderFor(challenge.headers['payment-required'])
+    const send = () =>
+      request(app).post('/billing/top-up?amount=5').set('Cookie', cookie).set('PAYMENT-SIGNATURE', header)
+    expect((await send()).status).toBe(500)
+    const resend = await send()
+    expect(resend.status).toBe(500)
+    expect(resend.body).toMatchObject({
+      error: expect.stringContaining('not written yet'),
+      transactionHash: TRANSACTION,
+    })
+  })
+
+  it('refuses a signature that names no payer and nonce, before any verify call', async () => {
+    const store = createMemoryBillingStore()
+    const facilitator = fakeFacilitator()
+    const app = appWith({ store, facilitator })
+    const cookie = await signedInCookie(store)
+    const accepted = { scheme: 'exact', network: NETWORK, asset: '0x0', payTo: PAY_TO, amount: '5000000' }
+    const headers = [
+      { x402Version: 2, accepted, payload: {} },
+      { x402Version: 2, accepted, payload: { authorization: { nonce: '0x01' } } },
+    ]
+    for (const signature of headers) {
+      const header = encodePaymentSignatureHeader(
+        signature as unknown as Parameters<typeof encodePaymentSignatureHeader>[0],
+      )
+      const response = await request(app)
+        .post('/billing/top-up?amount=5')
+        .set('Cookie', cookie)
+        .set('PAYMENT-SIGNATURE', header)
+      expect(response.status).toBe(400)
+      expect(response.body).toEqual({ error: 'payment has no authorization' })
+    }
+    expect(facilitator.verify as unknown as Mock).not.toHaveBeenCalled()
+  })
+
+  it('answers 503 with the default facilitator when its address refuses connections', async () => {
+    const store = createMemoryBillingStore()
+    const app = express()
+    const settings = settingsWith({ facilitatorUrl: 'http://127.0.0.1:9' })
+    app.use('/billing', createBillingRouter({ getStore: async () => store, settings }))
+    const cookie = await signedInCookie(store)
+    const response = await request(app).post('/billing/top-up?amount=5').set('Cookie', cookie)
+    expect(response.status).toBe(503)
   })
 })
