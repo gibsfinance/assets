@@ -407,6 +407,30 @@ const respondWithImage = async ({
   sendImage(res, img, mode, cachePolicyForOriginal({ res, params, cachePolicy: routePolicy }))
 }
 
+/** Query filters that narrow which image may answer. A stand-in picture has no such metadata, so it may not answer them. */
+const RESTRICTING_FILTERS = ['license', 'providerKey', 'listKey', 'only'] as const
+
+/**
+ * Whether a request names a filter that narrows the answer. The collection picture is used only when none is named.
+ *
+ * @param query The request's query string.
+ * @returns True when any restricting filter is present.
+ */
+export const hasRestrictingFilter = (query: Request['query']): boolean =>
+  RESTRICTING_FILTERS.some((name) => query[name] !== undefined)
+
+/** The list image a lookup found, with the path extension that asks for a conversion. */
+type ListImageLookup = Awaited<ReturnType<ReturnType<typeof getListImage>>>
+
+/** Send a found list image, with its resize parameters. */
+const serveListImage = async (req: Request, res: Response, result: ListImageLookup): Promise<void> => {
+  // Path extension (.webp, .png) = output format conversion. Parsed once and
+  // passed explicitly — Express 5 re-parses req.query on every access, so a
+  // mutation written into it never reaches maybeResize.
+  const params = parseResizeParams({ query: req.query, pathExt: result.outputExt })
+  await respondWithImage({ req, res, img: result.img, params })
+}
+
 export const getImage =
   (parseOrder: boolean, fallback?: RequestHandler): RequestHandler =>
   async (req, res, next) => {
@@ -419,15 +443,13 @@ export const getImage =
       listKey: queryStringToList(req.query.listKey),
       license: queryStringToList(req.query.license),
     })
-    // With a fallback, a missing token logo is not an error: the fallback (the collection picture) answers.
-    // Without one, the lookup's own error stands.
-    const result = await (fallback ? lookup.catch(ignoreNotFound) : lookup)
-    if (!result) return fallback?.(req, res, next)
-    // Path extension (.webp, .png) = output format conversion. Parsed once and
-    // passed explicitly — Express 5 re-parses req.query on every access, so a
-    // mutation written into it never reaches maybeResize.
-    const params = parseResizeParams({ query: req.query, pathExt: result.outputExt })
-    await respondWithImage({ req, res, img: result.img, params })
+    // Without a fallback, or with a restricting filter, the lookup's own error stands: a filtered request must
+    // not receive an image that ignores its filter.
+    if (!fallback || hasRestrictingFilter(req.query)) return serveListImage(req, res, await lookup)
+    // No token logo for this address: the fallback (the collection picture) may answer.
+    const result = await lookup.catch(ignoreNotFound)
+    if (!result) return fallback(req, res, next)
+    return serveListImage(req, res, result)
   }
 
 export const getImageAndFallback: RequestHandler = async (req, res, next) => {

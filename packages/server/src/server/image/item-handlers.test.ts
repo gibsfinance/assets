@@ -109,7 +109,7 @@ const request = (params: ItemParams, remoteAddress = PUBLIC_CALLER) =>
   ({ params, headers: {}, ip: remoteAddress }) as unknown as Request<ItemParams>
 
 /** Run the handler for one request and return what it sent. */
-const run = async (params: { chainId: string; address: string; tokenNumber: string }, remoteAddress?: string) => {
+const run = async (params: { chainId: string; address: string; tokenNumber?: string }, remoteAddress?: string) => {
   const res = fakeResponse()
   const next = vi.fn() as unknown as NextFunction
   await getItemImage(request(params, remoteAddress), res as unknown as Response, next)
@@ -225,5 +225,15 @@ describe('getItemImage', () => {
     }
     const { res } = await run({ chainId: '1', address: ADDRESS, tokenNumber: '2200' }, '198.51.100.4')
     expect(res.statusCode).toBe(429)
+  })
+})
+
+describe('getItemImage collection picture', () => {
+  it('sends attribution headers that name the contract and an unknown licence', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS })
+    expect(res.statusCode).toBe(200)
+    expect(res.getHeader('x-license')).toBeDefined()
+    expect(res.getHeader('x-source-uri')).toContain(ADDRESS)
   })
 })

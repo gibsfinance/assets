@@ -2223,3 +2223,25 @@ describe('image handlers', () => {
     })
   })
 })
+
+describe('getImage collection fallback', () => {
+  it('does not answer with the fallback when a restricting filter is named', async () => {
+    vi.mocked(getDefaultListOrderId).mockReturnValue(null)
+    vi.mocked(getDrizzle).mockReturnValue(makeDrizzleChain([]) as any)
+    const fallback = vi.fn()
+    const handler = getImage(false, fallback)
+    const req = mockRequest({ params: { chainId: '1', address: TEST_ADDRESS }, query: { license: 'MIT' } })
+    await expect(handler(req, mockResponse(), vi.fn())).rejects.toThrow()
+    expect(fallback).not.toHaveBeenCalled()
+  })
+
+  it('answers with the fallback when no restricting filter is named', async () => {
+    vi.mocked(getDefaultListOrderId).mockReturnValue(null)
+    vi.mocked(getDrizzle).mockReturnValue(makeDrizzleChain([]) as any)
+    const fallback = vi.fn()
+    const handler = getImage(false, fallback)
+    const req = mockRequest({ params: { chainId: '1', address: TEST_ADDRESS }, query: {} })
+    await handler(req, mockResponse(), vi.fn())
+    expect(fallback).toHaveBeenCalledTimes(1)
+  })
+})

@@ -13,6 +13,7 @@ import { setImageSecurityHeaders } from './headers'
 import { createRemoteImageLoader, sharedSanitizer } from './remote-image'
 import { sanitizeWithPlace } from './sanitizer-pool'
 import { refuse } from './refusal'
+import { attributionHeaders } from './attribution'
 import { fetch as projectFetch } from '../../fetch'
 import { createChainReader, type ContractReader } from '../../item-image/chain-reader'
 import {
@@ -172,6 +173,18 @@ function budgetRefusal(
   return null
 }
 
+/**
+ * A collection picture has no licence of its own, so its attribution headers say the licence is unknown and
+ * name the contract it came from.
+ *
+ * @param res The response.
+ * @param request The collection request.
+ */
+function setCollectionAttribution(res: Response, request: ParsedItemRequest): void {
+  const headers = attributionHeaders({ uri: `eip155:${request.chainId}:${request.address}`, entryLicense: null })
+  for (const [name, value] of Object.entries(headers)) res.set(name, value)
+}
+
 /** Send an answer that is not a picture. Unavailable answers are not kept by a cache. */
 function sendNotPicture(res: Response, answer: Exclude<ItemImageAnswer, { kind: 'image' }>): void {
   if (answer.kind === 'unavailable') {
@@ -224,5 +237,6 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
   }
   setImageSecurityHeaders(res)
   res.setHeader('Cache-Control', 'public, max-age=300')
+  if (parsed.tokenNumber === null) setCollectionAttribution(res, parsed)
   res.type(answer.mediaType).send(answer.bytes)
 }
