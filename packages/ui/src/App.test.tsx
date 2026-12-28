@@ -109,6 +109,11 @@ describe('App routes', () => {
     expect(await screen.findByText(/Complete reference for the Gib Assets API/, {}, WAIT)).toBeTruthy()
   })
 
+  it('serves the billing page, also lazily loaded, at /account', TEST_OPTIONS, async () => {
+    visit('#/account')
+    expect(await screen.findByRole('heading', { name: 'Billing' }, WAIT)).toBeTruthy()
+  })
+
   it('still honours the retired /wizard address by sending it to the studio', TEST_OPTIONS, async () => {
     // Links to the old name are out in the world and cannot be recalled; dropping the
     // redirect drops every one of them on the not-found page, with no other symptom.
