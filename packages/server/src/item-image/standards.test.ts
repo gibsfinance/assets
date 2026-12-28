@@ -68,7 +68,11 @@ describe('detectItemStandard', () => {
       asked.push(id)
       return id === INTERFACE_IDS.erc165 || id === INTERFACE_IDS.erc721
     }
-    await detectItemStandard({ supportsInterface: recording, hasDecimals: async () => false, hasTokenOneBehaviour: async () => false })
+    await detectItemStandard({
+      supportsInterface: recording,
+      hasDecimals: async () => false,
+      hasTokenOneBehaviour: async () => false,
+    })
     expect(asked).toEqual([INTERFACE_IDS.erc165, INTERFACE_IDS.invalid, INTERFACE_IDS.erc721])
   })
 

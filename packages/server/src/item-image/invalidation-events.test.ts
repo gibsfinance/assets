@@ -30,7 +30,11 @@ describe('invalidationFromLog', () => {
   })
 
   it('forgets every token in a BatchMetadataUpdate range, both ends included', () => {
-    expect(invalidationFromLog(log([BATCH_METADATA_UPDATE_TOPIC], word(5) + word(7)))?.tokenNumbers).toEqual([5n, 6n, 7n])
+    expect(invalidationFromLog(log([BATCH_METADATA_UPDATE_TOPIC], word(5) + word(7)))?.tokenNumbers).toEqual([
+      5n,
+      6n,
+      7n,
+    ])
   })
 
   it('forgets the whole contract for a batch over the limit, and for a reversed range', () => {

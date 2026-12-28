@@ -247,7 +247,9 @@ describe('sanitizeImage', () => {
             .raw()
             .toBuffer()
         const stacked = Buffer.concat([await frame('#ff0000'), await frame('#0000ff')])
-        const image = await sharp(stacked, { raw: { width: 3600, height: 7200, channels: 3, pageHeight: 3600 } as never })
+        const image = await sharp(stacked, {
+          raw: { width: 3600, height: 7200, channels: 3, pageHeight: 3600 } as never,
+        })
           .toFormat('gif', { loop: 0 } as never)
           .toBuffer()
         expect(3600 * 3600 * 2).toBeGreaterThan(MAX_INPUT_PIXELS)

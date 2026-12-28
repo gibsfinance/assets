@@ -254,12 +254,14 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
       // No victim means no hot row is left to take (a race with another writer): stop rather than loop.
       if (victims.length === 0) return
       // The reason check keeps this delete to hot rows even if a row changed reason after it was read.
-      await database.delete(s.itemImage).where(
-        and(
-          eq(s.itemImage.reason, 'hot'),
-          or(...victims.map((victim) => itemRow(victim.chainId, victim.contract, BigInt(victim.tokenNumber)))),
-        ),
-      )
+      await database
+        .delete(s.itemImage)
+        .where(
+          and(
+            eq(s.itemImage.reason, 'hot'),
+            or(...victims.map((victim) => itemRow(victim.chainId, victim.contract, BigInt(victim.tokenNumber)))),
+          ),
+        )
       totals = {
         count: totals.count - victims.length,
         bytes: totals.bytes - victims.reduce((sum, victim) => sum + victim.byteSize, 0),

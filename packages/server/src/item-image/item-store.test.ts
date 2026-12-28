@@ -63,14 +63,16 @@ describe('pure helpers', () => {
 
   it('evicts oldest rows until the count is within bound', () => {
     const rows = [row('1', 10), row('2', 10), row('3', 10)]
-    expect(chooseHotEvictions(rows, { count: 3, bytes: 30 }, { maxItems: 1, maxBytes: 1_000 }).map((r) => r.tokenNumber))
-      .toEqual(['1', '2'])
+    expect(
+      chooseHotEvictions(rows, { count: 3, bytes: 30 }, { maxItems: 1, maxBytes: 1_000 }).map((r) => r.tokenNumber),
+    ).toEqual(['1', '2'])
   })
 
   it('evicts oldest rows until the bytes are within bound, even when the count is fine', () => {
     const rows = [row('1', 600), row('2', 400), row('3', 300)]
-    expect(chooseHotEvictions(rows, { count: 3, bytes: 1_300 }, { maxItems: 10, maxBytes: 1_000 }).map((r) => r.tokenNumber))
-      .toEqual(['1'])
+    expect(
+      chooseHotEvictions(rows, { count: 3, bytes: 1_300 }, { maxItems: 10, maxBytes: 1_000 }).map((r) => r.tokenNumber),
+    ).toEqual(['1'])
   })
 
   it('evicts nothing when both bounds hold, and stops at the rows it was given', () => {

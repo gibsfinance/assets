@@ -89,7 +89,10 @@ export function invalidationFromLog(log: RawLog): ContractInvalidation | null {
  * @param storedContracts Lowercase addresses of the contract with stored items on the chain.
  * @returns One invalidation per log that names stored pictures to forget.
  */
-export function invalidationsFor(logs: readonly RawLog[], storedContracts: ReadonlySet<string>): ContractInvalidation[] {
+export function invalidationsFor(
+  logs: readonly RawLog[],
+  storedContracts: ReadonlySet<string>,
+): ContractInvalidation[] {
   return logs
     .filter((log) => storedContracts.has(log.address.toLowerCase()))
     .map(invalidationFromLog)
