@@ -70,7 +70,7 @@ export function invalidationFromLog(log: RawLog): ContractInvalidation | null {
   }
   if (topic === METADATA_UPDATE_TOPIC) {
     const tokenNumber = dataWord(log.data, 0)
-    return tokenNumber === null ? whole : { contract, tokenNumbers: numberRange(tokenNumber, tokenNumber) ?? null }
+    return tokenNumber === null ? whole : { contract, tokenNumbers: [tokenNumber] }
   }
   if (topic === BATCH_METADATA_UPDATE_TOPIC) {
     const from = dataWord(log.data, 0)

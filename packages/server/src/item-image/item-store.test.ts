@@ -162,6 +162,20 @@ describe('hot storage', () => {
     expect(queriesOf('insert')).toHaveLength(0)
   })
 
+  it('stops evicting when over bound but no hot row is left to take', async () => {
+    const { item } = build({ hotMaxItems: 10 })
+    harness.queueResult([])
+    harness.queueResult([])
+    harness.queueResult([])
+    harness.queueResult([])
+    harness.queueResult([{ count: 12, bytes: '0' }])
+    harness.queueResult([])
+    await item.offer(request(9n), PICTURE)
+    await item.offer(request(9n), PICTURE)
+    await item.offer(request(9n), PICTURE)
+    expect(queriesOf('delete')).toHaveLength(0)
+  })
+
   it('evicts nothing while hot storage is within both bounds', async () => {
     const { item } = build({ hotMaxItems: 10 })
     harness.queueResult([])

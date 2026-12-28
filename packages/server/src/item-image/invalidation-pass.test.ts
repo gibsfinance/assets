@@ -14,7 +14,8 @@ const harness = createDrizzleHarness()
 let databaseForTest: unknown = harness.db
 vi.mock('../db/drizzle', () => ({ getDrizzle: () => databaseForTest }))
 vi.mock('../image-store', () => ({ getImageStore: () => ({}) }))
-vi.mock('../chains', () => ({ default: () => ({}) }))
+let chainsForTest: Record<string, unknown> = {}
+vi.mock('../chains', () => ({ default: () => chainsForTest }))
 
 const CONTRACT = '0x00000000000000000000000000000000000000ab'
 const word = (value: number) => value.toString(16).padStart(64, '0')
@@ -189,6 +190,18 @@ describe('chainLogSource', () => {
 })
 
 describe('invalidateStoredItemsAfterCollection', () => {
+  it('reads a stored chain through its own RPC address, and logs a read that fails without throwing', async () => {
+    chainsForTest = { one: { id: 1, rpcUrls: { default: { http: ['http://127.0.0.1:9'] } } } }
+    // Chain 2 has stored items but no configured chain, so it is skipped while chain 1 is read.
+    harness.queueResult([
+      { chainId: 1, contract: CONTRACT },
+      { chainId: 2, contract: CONTRACT },
+    ])
+    const { invalidateStoredItemsAfterCollection } = await import('./invalidation-pass')
+    await expect(invalidateStoredItemsAfterCollection()).resolves.toBeUndefined()
+    expect(harness.queries.some((query) => query.root === 'insert')).toBe(false)
+  })
+
   it('runs the pass over the database without throwing when a dependency fails', async () => {
     const { invalidateStoredItemsAfterCollection } = await import('./invalidation-pass')
     databaseForTest = {
