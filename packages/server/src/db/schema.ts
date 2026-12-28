@@ -870,6 +870,8 @@ export const collectPass = pgTable(
 export const account = pgTable('account', {
   walletAddress: text('wallet_address').primaryKey().notNull(),
   createdAt: timestamp('created_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+  /** When the balance last went to zero or below and has stayed there. Null while the balance is positive. */
+  graceStartedAt: timestamp('grace_started_at', { precision: 3, withTimezone: true, mode: 'date' }),
 })
 
 /**
@@ -1012,7 +1014,8 @@ export const itemPinnedContract = pgTable(
       .notNull(),
     ownerId: text('owner_id'),
     note: text(),
+    /** The item standard detected when an account pinned the contract (`erc721`, ...). Null for owner pins. */
+    standard: text(),
   },
   (table) => [primaryKey({ columns: [table.chainId, table.contract] })],
-)
 )
