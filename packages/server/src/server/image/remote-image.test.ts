@@ -833,3 +833,19 @@ describe("only the file's own refusal is charged (sixth round, narrowed catch)",
     expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('createRemoteImageLoader with an empty extension', () => {
+  const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d])
+
+  it('reads the format from the bytes, so an address with no extension loads', async () => {
+    const { loader, sanitize } = setup({ body: () => new Response(PNG_BYTES) })
+    await loader.load({ uri: 'https://cdn.example/no-extension', ext: '' })
+    expect(sanitize).toHaveBeenCalledWith(expect.any(Buffer), '.png')
+  })
+
+  it('refuses bytes of no supported format without sanitizing them', async () => {
+    const { loader, sanitize } = setup({ body: () => new Response('BM\x00\x00bitmap') })
+    expect(await loader.load({ uri: 'https://cdn.example/bitmap', ext: '' })).toBeNull()
+    expect(sanitize).not.toHaveBeenCalled()
+  })
+})

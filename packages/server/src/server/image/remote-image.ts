@@ -13,6 +13,7 @@
  * The bytes are sanitized before they are returned, exactly as bytes are before they are stored:
  * a remote file is as untrusted as an upload.
  */
+import { pictureExtensionOfBytes } from '../../picture-extension'
 import { createConcurrencyGate, GATE_FULL, type ConcurrencyGate } from './concurrency-gate'
 import { ImageRejectedError } from '../../image-rejected'
 import { createFailureMemory } from './plate'
@@ -86,6 +87,7 @@ export interface RemoteImageLoader {
    * The sanitized bytes at `uri`. Null when they cannot be had because of the image (failed, refused
    * or too large). `REMOTE_IMAGE_SHED` when the request was turned away for load.
    */
+  /** `ext` is the picture's extension; `''` reads the format from the bytes (see `picture-extension.ts`). */
   load: (request: { uri: string; ext: string }) => Promise<Buffer | null | typeof REMOTE_IMAGE_SHED>
   /** Forget every cached download and remembered failure. */
   reset: () => void
@@ -96,6 +98,14 @@ export interface RemoteImageLoader {
 /** The stored extension names a vector as `.svg+xml` in old rows; the sanitizer knows `.svg`. */
 function sanitizerExtension(ext: string): string {
   return ext === '.svg+xml' ? '.svg' : ext
+}
+
+/**
+ * The extension to sanitize a file as. An empty `ext` means the format is read from the bytes, and bytes of no
+ * supported format have no extension (undefined), so the file is refused.
+ */
+function extensionForFile(ext: string, raw: Buffer): string | undefined {
+  return ext === '' ? pictureExtensionOfBytes(raw) : sanitizerExtension(ext)
 }
 
 /**
@@ -185,7 +195,9 @@ export function createRemoteImageLoader({
     place: SanitizerPlace,
   ): Promise<Buffer | null | typeof REMOTE_IMAGE_SHED> => {
     try {
-      const attempt = await sanitizer.run({ bytes: raw, ext: sanitizerExtension(ext) }, () => isWanted(cacheKey))
+      const fileExtension = extensionForFile(ext, raw)
+      if (fileExtension === undefined) return refuse(cacheKey)
+      const attempt = await sanitizer.run({ bytes: raw, ext: fileExtension }, () => isWanted(cacheKey))
       if (attempt.status === 'sanitized') {
         remember(cacheKey, attempt.bytes)
         return attempt.bytes
@@ -288,8 +300,14 @@ export function createRemoteImageLoader({
 }
 
 /**
+ * The one sanitizer pool for every picture that comes from outside: downloaded link-mode images and pictures
+ * embedded in token metadata. One pool means one place limit and one set of worker threads.
+ */
+export const sharedSanitizer: SanitizerRunner = createSanitizerPool()
+
+/**
  * The one reader of link-mode images that every route shares (resize, plate and sprite). One
  * instance means one download limit, one cache and one failure memory for all outbound fetches, so
  * a client cannot multiply the server's outbound work by spreading requests over several routes.
  */
-export const sharedRemoteImages: RemoteImageLoader = createRemoteImageLoader()
+export const sharedRemoteImages: RemoteImageLoader = createRemoteImageLoader({ sanitizer: sharedSanitizer })
