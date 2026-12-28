@@ -14,6 +14,7 @@ export type ContractKey = { chainId: number; contract: string }
 /** One contract an account pinned, with what it stores now. */
 export type OwnedPin = ContractKey & {
   standard: string | null
+  name: string | null
   pinnedAt: Date
   itemsStored: number
   bytesStored: number
@@ -33,14 +34,20 @@ export type PinStore = {
 }
 
 /** What `insertOwnedPin` writes: the account, the detected standard, the moment and one day's cost. */
-export type PinInsertInput = { walletAddress: string; standard: string; now: Date; dailyMicroDollars: number }
+export type PinInsertInput = {
+  walletAddress: string
+  standard: string
+  name: string | null
+  now: Date
+  dailyMicroDollars: number
+}
 
 /** What the store answers: pinned, already pinned by anyone, or the balance does not cover one more day. */
 export type PinInsertOutcome = 'created' | 'already-pinned' | 'insufficient-credit'
 
 /** Ways a pin request can end. */
 export type PinCreateOutcome =
-  | { outcome: 'created'; standard: string }
+  | { outcome: 'created'; standard: string; name: string | null }
   | { outcome: 'already-pinned' }
   | { outcome: 'not-a-token-contract' }
   | { outcome: 'insufficient-credit' }
@@ -56,6 +63,7 @@ export type PinCreateOutcome =
 export const createOwnedPin = async ({
   store,
   detectStandard,
+  detectName,
   key,
   walletAddress,
   balanceMicroDollars,
@@ -64,6 +72,8 @@ export const createOwnedPin = async ({
 }: {
   store: PinStore
   detectStandard: (key: ContractKey) => Promise<string | null>
+  /** Reads the contract's name once, when the pin is made; the pin list reads the stored name. */
+  detectName: (key: ContractKey) => Promise<string | null>
   key: ContractKey
   walletAddress: string
   balanceMicroDollars: number
@@ -74,8 +84,9 @@ export const createOwnedPin = async ({
   if (balanceMicroDollars < dailyMicroDollars) return { outcome: 'insufficient-credit' }
   const standard = await detectStandard(key)
   if (standard === null) return { outcome: 'not-a-token-contract' }
-  const outcome = await store.insertOwnedPin({ ...key, walletAddress, standard, now, dailyMicroDollars })
-  return outcome === 'created' ? { outcome, standard } : { outcome }
+  const name = await detectName(key)
+  const outcome = await store.insertOwnedPin({ ...key, walletAddress, standard, name, now, dailyMicroDollars })
+  return outcome === 'created' ? { outcome, standard, name } : { outcome }
 }
 
 /** A pinned contract named by the account that owns it. */
@@ -249,10 +260,12 @@ export const createStandardCache = ({
   now,
   ttlMs,
   read,
+  maxEntries = MAX_REMEMBERED_ANSWERS,
 }: {
   now: () => number
   ttlMs: number
   read: (key: ContractKey) => Promise<string | null>
+  maxEntries?: number
 }): ((key: ContractKey) => Promise<string | null>) => {
   const remembered = new Map<string, { standard: string | null; expiresAt: number }>()
   return async (key) => {
@@ -260,7 +273,26 @@ export const createStandardCache = ({
     const known = remembered.get(id)
     if (known !== undefined && known.expiresAt > now()) return known.standard
     const standard = await read(key)
+    remembered.delete(id)
+    dropExpired(remembered, now())
+    evictOldest(remembered, maxEntries)
     remembered.set(id, { standard, expiresAt: now() + ttlMs })
     return standard
+  }
+}
+
+/** The most contracts one cache remembers. Past it the oldest answer goes first. */
+export const MAX_REMEMBERED_ANSWERS = 1000
+
+/** Removes every remembered answer whose time is up. */
+const dropExpired = (remembered: Map<string, { expiresAt: number }>, moment: number): void => {
+  for (const [id, answer] of remembered) if (answer.expiresAt <= moment) remembered.delete(id)
+}
+
+/** Removes the oldest answers until there is room for one more. Map keeps insertion order. */
+const evictOldest = (remembered: Map<string, unknown>, maxEntries: number): void => {
+  for (const oldest of remembered.keys()) {
+    if (remembered.size < maxEntries) return
+    remembered.delete(oldest)
   }
 }

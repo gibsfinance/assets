@@ -99,7 +99,22 @@ export const readContractName = async (chainId: number, address: `0x${string}`):
     functionName: 'name',
     args: [],
   })
-  if (outcome.ok) return typeof outcome.value === 'string' ? outcome.value : null
+  if (outcome.ok) return cleanContractName(outcome.value)
   if (outcome.reason === 'unavailable') throw new ChainUnavailable('chain read failed')
   return null
+}
+
+/** The longest name kept. A contract can return any length, and the name is stored and shown. */
+export const MAX_CONTRACT_NAME_LENGTH = 128
+
+/**
+ * Keeps a contract's name as text: trimmed, at most 128 characters, and null when it is not text or is empty.
+ *
+ * @param value What the contract returned.
+ * @returns The name, or null.
+ */
+export const cleanContractName = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed === '' ? null : trimmed.slice(0, MAX_CONTRACT_NAME_LENGTH)
 }

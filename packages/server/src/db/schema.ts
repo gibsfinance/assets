@@ -1034,6 +1034,8 @@ export const itemPinnedContract = pgTable(
     note: text(),
     /** The item standard detected when an account pinned the contract (`erc721`, ...). Null for owner pins. */
     standard: text(),
+    /** The contract's name() when it was pinned: trimmed, at most 128 characters. Null when it has none, or for a pin made before this column. */
+    name: text(),
   },
   (table) => [primaryKey({ columns: [table.chainId, table.contract] })],
 )

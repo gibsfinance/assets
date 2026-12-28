@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { chooseRowsWithinSlot, createStandardCache, fitsWithinSlot, type OwnedContractKey } from './pins'
 import {
   createOwnedPin,
@@ -31,6 +31,7 @@ const memoryPinStore = (initial: Record<string, string | null> = {}) => {
             chainId: Number(chainId),
             contract,
             standard: 'erc721',
+            name: null,
             pinnedAt: NOW,
             itemsStored: 0,
             bytesStored: 0,
@@ -46,7 +47,14 @@ const memoryPinStore = (initial: Record<string, string | null> = {}) => {
 }
 
 describe('createOwnedPin', () => {
-  const base = { key: KEY, walletAddress: WALLET, balanceMicroDollars: 1_000_000, dailyMicroDollars: 300_000, now: NOW }
+  const base = {
+    key: KEY,
+    walletAddress: WALLET,
+    balanceMicroDollars: 1_000_000,
+    dailyMicroDollars: 300_000,
+    now: NOW,
+    detectName: async () => null,
+  }
 
   it('refuses a contract that is already pinned, by anyone', async () => {
     const { store } = memoryPinStore({ [`${KEY.chainId}:${KEY.contract}`]: null })
@@ -79,9 +87,9 @@ describe('createOwnedPin', () => {
   it('pins the contract for the account with its standard', async () => {
     const { store, inserted } = memoryPinStore()
     const outcome = await createOwnedPin({ ...base, store, detectStandard: async () => 'erc1155' })
-    expect(outcome).toEqual({ outcome: 'created', standard: 'erc1155' })
+    expect(outcome).toEqual({ outcome: 'created', standard: 'erc1155', name: null })
     expect(inserted).toEqual([
-      { ...KEY, walletAddress: WALLET, standard: 'erc1155', now: NOW, dailyMicroDollars: 300_000 },
+      { ...KEY, walletAddress: WALLET, standard: 'erc1155', name: null, now: NOW, dailyMicroDollars: 300_000 },
     ])
   })
 
@@ -240,5 +248,41 @@ describe('createStandardCache', () => {
     await expect(cached(KEY)).rejects.toThrow('chain down')
     failing = false
     expect(await cached(KEY)).toBeNull()
+  })
+})
+
+describe('createStandardCache bounds', () => {
+  it('evicts the oldest answer once the limit is reached', async () => {
+    const read = vi.fn(async (key: { contract: string }) => key.contract)
+    const cache = createStandardCache({ now: () => 0, ttlMs: 1000, read, maxEntries: 2 })
+    await cache({ chainId: 1, contract: 'a' })
+    await cache({ chainId: 1, contract: 'b' })
+    await cache({ chainId: 1, contract: 'c' })
+    await cache({ chainId: 1, contract: 'c' })
+    expect(read).toHaveBeenCalledTimes(3)
+    await cache({ chainId: 1, contract: 'a' })
+    expect(read).toHaveBeenCalledTimes(4)
+  })
+
+  it('drops answers whose time is up before it stores a new one', async () => {
+    let clock = 0
+    const read = vi.fn(async () => 'standard')
+    const cache = createStandardCache({ now: () => clock, ttlMs: 10, read, maxEntries: 2 })
+    await cache({ chainId: 1, contract: 'a' })
+    await cache({ chainId: 1, contract: 'b' })
+    clock = 20
+    await cache({ chainId: 1, contract: 'c' })
+    await cache({ chainId: 1, contract: 'd' })
+    expect(read).toHaveBeenCalledTimes(4)
+  })
+
+  it('reads again once an answer expires', async () => {
+    let clock = 0
+    const read = vi.fn(async () => 'standard')
+    const cache = createStandardCache({ now: () => clock, ttlMs: 10, read })
+    await cache({ chainId: 1, contract: 'a' })
+    clock = 10
+    await cache({ chainId: 1, contract: 'a' })
+    expect(read).toHaveBeenCalledTimes(2)
   })
 })

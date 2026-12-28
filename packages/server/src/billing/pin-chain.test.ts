@@ -104,3 +104,15 @@ describe('readContractName', () => {
     await expect(readContractName(2, ADDRESS)).rejects.toBeInstanceOf(ChainUnavailable)
   })
 })
+
+describe('cleanContractName through readContractName', () => {
+  it('trims the name and keeps at most 128 characters', async () => {
+    reader.mockResolvedValueOnce({ ok: true, value: `  ${'n'.repeat(200)}  ` })
+    expect(await readContractName(1, ADDRESS)).toBe('n'.repeat(128))
+  })
+
+  it('answers null for a name that is empty once trimmed', async () => {
+    reader.mockResolvedValueOnce({ ok: true, value: '   ' })
+    expect(await readContractName(1, ADDRESS)).toBeNull()
+  })
+})

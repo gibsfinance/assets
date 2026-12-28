@@ -87,7 +87,7 @@ Public. Shows whether top-ups are on, the payment network, the price of a credit
 
 ### `GET /account/pins`
 
-The contracts this account pinned, with the item standard, the contract's `name` (read from the chain, `null` when it has none or the chain cannot answer), the items and bytes stored now, and the daily cost in micro-dollars.
+The contracts this account pinned, with the item standard, the contract's `name` (read when the contract was pinned, `null` when it had none or the chain could not answer then; the pin list makes no chain call), the items and bytes stored now, and the daily cost in micro-dollars.
 
 ### `GET /account/pins/preview?chainId=<id>&address=<address>`
 

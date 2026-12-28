@@ -81,7 +81,7 @@ describe.skipIf(!databaseUrl)('pins and the daily charge on Postgres', () => {
     await fund(OWNER, DAILY * 4)
     const store = createPostgresPinStore(db, CAPS)
     const key = { chainId: 84532, contract: '0x00000000000000000000000000000000000000d1' }
-    const input = { walletAddress: OWNER, standard: 'erc721', now: T0, dailyMicroDollars: DAILY }
+    const input = { walletAddress: OWNER, standard: 'erc721', name: null, now: T0, dailyMicroDollars: DAILY }
     expect(await store.insertOwnedPin({ ...key, ...input })).toBe('created')
     expect(await store.insertOwnedPin({ ...key, ...input, walletAddress: OTHER })).toBe('already-pinned')
     expect(await store.findPinOwner(key)).toBe(OWNER)
@@ -95,7 +95,7 @@ describe.skipIf(!databaseUrl)('pins and the daily charge on Postgres', () => {
     await createPostgresBillingStore(db).ensureAccount(wallet)
     await fund(wallet, DAILY)
     const store = createPostgresPinStore(db, CAPS)
-    const input = { walletAddress: wallet, standard: 'erc721', now: T0, dailyMicroDollars: DAILY }
+    const input = { walletAddress: wallet, standard: 'erc721', name: null, now: T0, dailyMicroDollars: DAILY }
     expect(
       await store.insertOwnedPin({ ...input, chainId: 84532, contract: '0x00000000000000000000000000000000000000e1' }),
     ).toBe('created')
@@ -112,7 +112,7 @@ describe.skipIf(!databaseUrl)('pins and the daily charge on Postgres', () => {
     await createPostgresBillingStore(db).ensureAccount(wallet)
     await fund(wallet, DAILY)
     const store = createPostgresPinStore(db, CAPS)
-    const input = { walletAddress: wallet, standard: 'erc721', now: T0, dailyMicroDollars: DAILY }
+    const input = { walletAddress: wallet, standard: 'erc721', name: null, now: T0, dailyMicroDollars: DAILY }
     const outcomes = await Promise.all([
       store.insertOwnedPin({ ...input, chainId: 84532, contract: '0x00000000000000000000000000000000000000a1' }),
       store.insertOwnedPin({ ...input, chainId: 84532, contract: '0x00000000000000000000000000000000000000a2' }),
@@ -129,7 +129,7 @@ describe.skipIf(!databaseUrl)('pins and the daily charge on Postgres', () => {
     await fund(wallet, DAILY * 3)
     const store = createPostgresPinStore(db, CAPS)
     const key = { chainId: 84532, contract: '0x00000000000000000000000000000000000000f3' }
-    const input = { ...key, walletAddress: wallet, standard: 'erc721', now: T0, dailyMicroDollars: DAILY }
+    const input = { ...key, walletAddress: wallet, standard: 'erc721', name: null, now: T0, dailyMicroDollars: DAILY }
     expect(await store.insertOwnedPin(input)).toBe('created')
     expect(await billing.sumLedger({ walletAddress: wallet })).toBe(DAILY * 2)
     expect(await deleteOwnedPin({ releasePin: releaseOwned, key, walletAddress: wallet })).toBe('deleted')
@@ -141,7 +141,14 @@ describe.skipIf(!databaseUrl)('pins and the daily charge on Postgres', () => {
     const pins = createPostgresPinStore(db, CAPS)
     const key = { chainId: 84532, contract: '0x00000000000000000000000000000000000000d2' }
     await fund(OWNER, DAILY)
-    await pins.insertOwnedPin({ ...key, walletAddress: OWNER, standard: 'erc1155', now: T0, dailyMicroDollars: DAILY })
+    await pins.insertOwnedPin({
+      ...key,
+      walletAddress: OWNER,
+      standard: 'erc1155',
+      name: null,
+      now: T0,
+      dailyMicroDollars: DAILY,
+    })
     for (const [tokenNumber, byteSize] of [
       ['1', 100],
       ['2', 250],
@@ -157,14 +164,21 @@ describe.skipIf(!databaseUrl)('pins and the daily charge on Postgres', () => {
       })
     }
     const [pin] = (await pins.listOwnedPins(OWNER)).filter((candidate) => candidate.contract === key.contract)
-    expect(pin).toMatchObject({ standard: 'erc1155', itemsStored: 2, bytesStored: 350 })
+    expect(pin).toMatchObject({ standard: 'erc1155', name: null, itemsStored: 2, bytesStored: 350 })
   })
 
   it("one account does not see or remove another's pin, and the release deletes nothing", async () => {
     const pins = createPostgresPinStore(db, CAPS)
     const key = { chainId: 84532, contract: '0x00000000000000000000000000000000000000d3' }
     await fund(OWNER, DAILY)
-    await pins.insertOwnedPin({ ...key, walletAddress: OWNER, standard: 'erc721', now: T0, dailyMicroDollars: DAILY })
+    await pins.insertOwnedPin({
+      ...key,
+      walletAddress: OWNER,
+      standard: 'erc721',
+      name: null,
+      now: T0,
+      dailyMicroDollars: DAILY,
+    })
     expect((await pins.listOwnedPins(OTHER)).map((pin) => pin.contract)).not.toContain(key.contract)
     expect(await deleteOwnedPin({ releasePin: releaseOwned, key, walletAddress: OTHER })).toBe('not-found')
     expect(await pins.findPinOwner(key)).toBe(OWNER)
@@ -197,6 +211,7 @@ describe.skipIf(!databaseUrl)('pins and the daily charge on Postgres', () => {
         ...key,
         walletAddress: wallet,
         standard: 'erc721',
+        name: null,
         now: T0,
         dailyMicroDollars: DAILY,
       }),
@@ -212,7 +227,14 @@ describe.skipIf(!databaseUrl)('pins and the daily charge on Postgres', () => {
     const key = { chainId: 84532, contract: '0x00000000000000000000000000000000000000d5' }
     const pins = createPostgresPinStore(db, CAPS)
     await fund(OWNER, DAILY)
-    await pins.insertOwnedPin({ ...key, walletAddress: OWNER, standard: 'erc721', now: T0, dailyMicroDollars: DAILY })
+    await pins.insertOwnedPin({
+      ...key,
+      walletAddress: OWNER,
+      standard: 'erc721',
+      name: null,
+      now: T0,
+      dailyMicroDollars: DAILY,
+    })
     await db.insert(schema.itemImage).values({
       chainId: key.chainId,
       contract: key.contract,
@@ -273,6 +295,7 @@ describe.skipIf(!databaseUrl)('pins and the daily charge on Postgres', () => {
       ...pinned,
       walletAddress: wallet,
       standard: 'erc721',
+      name: null,
       now: T0,
       dailyMicroDollars: DAILY,
     })
@@ -300,7 +323,14 @@ describe.skipIf(!databaseUrl)('pins and the daily charge on Postgres', () => {
     const pins = createPostgresPinStore(db, CAPS)
     const billing = createPostgresBillingStore(db)
     await billing.ensureAccount(wallet)
-    await pins.insertOwnedPin({ ...pinned, walletAddress: wallet, standard: 'erc721', now: T0, dailyMicroDollars: 0 })
+    await pins.insertOwnedPin({
+      ...pinned,
+      walletAddress: wallet,
+      standard: 'erc721',
+      name: null,
+      now: T0,
+      dailyMicroDollars: 0,
+    })
     const run = (now: Date) =>
       runDailyCharge({
         store: { ...pins, balanceMicroDollars: (walletAddress) => billing.sumLedger({ walletAddress }) },

@@ -132,13 +132,12 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
       if (walletAddress === null) return
       const pins = await (await options.getPinStore()).listOwnedPins(walletAddress)
       const daily = dailyCost()
-      const names = await Promise.all(pins.map(nameOrNull))
       res.set('cache-control', 'no-store').json({
-        pins: pins.map((pin, index) => ({
+        pins: pins.map((pin) => ({
           chainId: pin.chainId,
           address: pin.contract,
           standard: pin.standard,
-          name: names[index],
+          name: pin.name,
           pinnedAt: pin.pinnedAt.toISOString(),
           itemsStored: pin.itemsStored,
           bytesStored: pin.bytesStored,
@@ -196,6 +195,7 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
           if (read === null) throw new ChainUnavailable('chain unavailable')
           return read.standard
         },
+        detectName: nameOrNull,
         key: key.key,
         walletAddress,
         balanceMicroDollars,
@@ -229,7 +229,7 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
           chainId: key.key.chainId,
           address: key.key.contract,
           standard: attempt.standard,
-          name: await nameOrNull(key.key),
+          name: attempt.name,
           pinnedAt: createdAt.toISOString(),
           itemsStored: pin?.itemsStored ?? 0,
           bytesStored: pin?.bytesStored ?? 0,

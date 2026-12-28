@@ -84,10 +84,18 @@ describe('pin store queries', () => {
   })
 
   it('lists owned pins with their storage counts', async () => {
-    const row = { chainId: 1, contract: KEY.contract, standard: 'erc721', pinnedAt: NOW, ownerId: WALLET }
+    const row = { chainId: 1, contract: KEY.contract, standard: 'erc721', name: null, pinnedAt: NOW, ownerId: WALLET }
     const pins = await pinStoreOn(scriptedDb([row])).listOwnedPins(WALLET)
     expect(pins).toEqual([
-      { chainId: 1, contract: KEY.contract, standard: 'erc721', pinnedAt: NOW, itemsStored: 0, bytesStored: 0 },
+      {
+        chainId: 1,
+        contract: KEY.contract,
+        standard: 'erc721',
+        name: null,
+        pinnedAt: NOW,
+        itemsStored: 0,
+        bytesStored: 0,
+      },
     ])
   })
 
@@ -119,7 +127,14 @@ describe('pin store queries', () => {
 describe('pin store writes', () => {
   const DAILY = 300_000
   const CAPS = { itemCap: 10, byteCap: 1000 }
-  const PIN_INPUT = { ...KEY, walletAddress: WALLET, standard: 'erc721', now: NOW, dailyMicroDollars: DAILY }
+  const PIN_INPUT = {
+    ...KEY,
+    walletAddress: WALLET,
+    standard: 'erc721',
+    name: null,
+    now: NOW,
+    dailyMicroDollars: DAILY,
+  }
 
   it('refuses a pin when the balance does not cover one more day for every pin owned', async () => {
     const db = queuedDb([[], [], [{ count: 2 }], [{ total: String(DAILY * 3 - 1) }]])

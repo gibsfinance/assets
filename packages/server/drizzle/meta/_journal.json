@@ -253,6 +253,13 @@
       "when": 1798424241313,
       "tag": "0035_pin_daily_charge",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798472403506,
+      "tag": "0036_pinned_contract_name",
+      "breakpoints": true
     }
   ]
 }

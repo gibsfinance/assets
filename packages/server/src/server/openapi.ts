@@ -794,7 +794,7 @@ export const openapi = {
         summary: 'Pinned contracts of the signed-in account',
         'x-example': '/account/pins',
         description:
-          "The contracts this account pinned, with what each stores now and its daily cost in micro-dollars. Only the signed-in account sees its pins. name is the contract's name() read from the chain, or null when it has none or the chain cannot answer. lastInvalidatedAt is null until invalidation exists.",
+          "The contracts this account pinned, with what each stores now and its daily cost in micro-dollars. Only the signed-in account sees its pins. name is the contract's name() read when it was pinned, or null when it had none or the chain could not answer then. Listing makes no chain call. lastInvalidatedAt is null until invalidation exists.",
         responses: {
           '200': { description: 'The pins.' },
           '401': { description: 'No valid session.' },

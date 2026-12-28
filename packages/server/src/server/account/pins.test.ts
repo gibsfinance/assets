@@ -31,12 +31,14 @@ const allowAll: PinRateLimiter = { take: () => true }
 const memoryPinStore = (
   options: {
     owners?: Record<string, string | null>
+    names?: Record<string, string>
     usage?: UsageRow[]
     insertResult?: boolean
     hideOwnedPins?: boolean
   } = {},
 ) => {
   const owners = new Map<string, string | null>(Object.entries(options.owners ?? {}))
+  const names = new Map<string, string>(Object.entries(options.names ?? {}))
   const store: AccountPinsStore = {
     findPinOwner: async ({ chainId, contract }) => owners.get(`${chainId}:${contract}`),
     listOwnedPins: async (wallet): Promise<OwnedPin[]> =>
@@ -50,14 +52,16 @@ const memoryPinStore = (
                 chainId: Number(chainId),
                 contract,
                 standard: 'erc721',
+                name: names.get(key) ?? null,
                 pinnedAt: NOW,
                 itemsStored: 4,
                 bytesStored: 900,
               }
             }),
-    insertOwnedPin: async ({ chainId, contract, walletAddress }) => {
+    insertOwnedPin: async ({ chainId, contract, walletAddress, name }) => {
       if (options.insertResult === false) return 'already-pinned'
       owners.set(`${chainId}:${contract}`, walletAddress)
+      if (name !== null) names.set(`${chainId}:${contract}`, name)
       return 'created'
     },
     listUsageDaily: async () => options.usage ?? [],
@@ -150,7 +154,7 @@ describe('GET /account/pins', () => {
         chainId: 1,
         address: ADDRESS,
         standard: 'erc721',
-        name: 'Test Collection',
+        name: null,
         pinnedAt: NOW.toISOString(),
         itemsStored: 4,
         bytesStored: 900,
@@ -478,15 +482,20 @@ describe('GET /account/usage', () => {
 describe('contract name on pins and previews', () => {
   const pinned = { owners: { [`${CHAIN_ID}:${ADDRESS}`]: WALLET } }
 
-  it('names each pin in the list, read from the chain', async () => {
-    const { app, billing } = buildApp({ pins: pinned })
+  it('lists the name stored with each pin, with no chain call', async () => {
+    const name = vi.fn(async () => 'Chain Name')
+    const { app, billing } = buildApp({
+      pins: { owners: pinned.owners, names: { [`${CHAIN_ID}:${ADDRESS}`]: 'Stored Name' } },
+      name,
+    })
     const response = await request(app)
       .get('/account/pins')
       .set('cookie', await cookieFor(billing, WALLET))
-    expect(response.body.pins[0].name).toBe('Test Collection')
+    expect(response.body.pins[0].name).toBe('Stored Name')
+    expect(name).not.toHaveBeenCalled()
   })
 
-  it('names the contract in a preview and in the pin answer', async () => {
+  it('reads the name when the pin is made, and the preview shows it too', async () => {
     const { app, billing } = buildApp()
     const cookie = await cookieFor(billing, WALLET)
     const preview = await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
@@ -495,21 +504,17 @@ describe('contract name on pins and previews', () => {
     const pin = await request(app).post('/account/pins').set('cookie', cookie).send({ chainId: 1, address: ADDRESS })
     expect(pin.status).toBe(201)
     expect(pin.body.name).toBe('Test Collection')
+    const list = await request(app).get('/account/pins').set('cookie', cookie)
+    expect(list.body.pins[0].name).toBe('Test Collection')
   })
 
-  it('answers a null name for a contract with no name, and a null name when the chain cannot answer', async () => {
-    const none = buildApp({ pins: pinned, name: async () => null })
-    const noneResponse = await request(none.app)
-      .get('/account/pins')
-      .set('cookie', await cookieFor(none.billing, WALLET))
-    expect(noneResponse.body.pins[0].name).toBeNull()
-
-    const down = buildApp({ pins: pinned, name: () => Promise.reject(new ChainUnavailable('down')) })
-    const downResponse = await request(down.app)
-      .get('/account/pins')
-      .set('cookie', await cookieFor(down.billing, WALLET))
-    expect(downResponse.status).toBe(200)
-    expect(downResponse.body.pins[0].name).toBeNull()
+  it('stores a null name when the chain cannot give one at pin time, and still pins', async () => {
+    const { app, billing } = buildApp({ name: () => Promise.reject(new ChainUnavailable('down')) })
+    const cookie = await cookieFor(billing, WALLET)
+    await fund(billing, WALLET, 5_000_000)
+    const pin = await request(app).post('/account/pins').set('cookie', cookie).send({ chainId: 1, address: ADDRESS })
+    expect(pin.status).toBe(201)
+    expect(pin.body.name).toBeNull()
   })
 
   it('reads the name once for repeated previews, from the cache', async () => {

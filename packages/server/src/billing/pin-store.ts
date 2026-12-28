@@ -148,6 +148,7 @@ export const createPostgresPinStore = (db: DrizzleDB, slotCaps: SlotCaps) => {
           chainId: row.chainId,
           contract: row.contract,
           standard: row.standard,
+          name: row.name,
           pinnedAt: row.pinnedAt,
           ...(await storageOf(row)),
         })),
@@ -158,6 +159,7 @@ export const createPostgresPinStore = (db: DrizzleDB, slotCaps: SlotCaps) => {
       contract,
       walletAddress,
       standard,
+      name,
       now,
       dailyMicroDollars,
     }): Promise<PinInsertOutcome> =>
@@ -185,7 +187,7 @@ export const createPostgresPinStore = (db: DrizzleDB, slotCaps: SlotCaps) => {
         if (Number(balance.total) < dailyMicroDollars * (owned.count + 1)) return 'insufficient-credit'
         const inserted = await tx
           .insert(s.itemPinnedContract)
-          .values({ chainId, contract, ownerId: walletAddress, standard, pinnedAt: now })
+          .values({ chainId, contract, ownerId: walletAddress, standard, name, pinnedAt: now })
           .onConflictDoNothing({ target: [s.itemPinnedContract.chainId, s.itemPinnedContract.contract] })
           .returning({ contract: s.itemPinnedContract.contract })
         if (inserted.length === 0) return 'already-pinned'
