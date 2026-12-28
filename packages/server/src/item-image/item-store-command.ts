@@ -7,6 +7,7 @@
  *   unpin <chainId> <address>                 the contract's stored pictures become hot again
  *   list                                      the pinned contracts
  */
+import type { FollowProgressRow } from './follow-storage'
 import type { ItemStore } from './item-store'
 
 /** Where the command prints. */
@@ -16,7 +17,23 @@ export interface ItemStoreCommandOutput {
 }
 
 /** The parts of the store the command uses. */
-export type ItemStoreAdministration = Pick<ItemStore, 'pinContract' | 'unpinContract' | 'listPinnedContracts'>
+export type ItemStoreAdministration = Pick<ItemStore, 'pinContract' | 'unpinContract' | 'listPinnedContracts'> & {
+  listFollowProgress: () => Promise<FollowProgressRow[]>
+}
+
+/**
+ * Where a pin came from: the configuration setting, an operator's `pin`, or an account.
+ *
+ * @param pin The pin's configuration flag and owner.
+ * @returns `configuration`, `manual` (owner null) or `account`.
+ */
+export function pinSource(pin: {
+  fromConfiguration: boolean
+  ownerId: string | null
+}): 'configuration' | 'manual' | 'account' {
+  if (pin.fromConfiguration) return 'configuration'
+  return pin.ownerId === null ? 'manual' : 'account'
+}
 
 /** A command line that was read. `usage` names what was wrong. */
 export type ItemStoreCommand =
@@ -72,8 +89,14 @@ export async function runItemStoreCommand(
   }
   if (command.kind === 'list') {
     const pinned = await administration.listPinnedContracts()
+    const progress = new Map(
+      (await administration.listFollowProgress()).map((row) => [`${row.chainId}:${row.contract}`, row.cursor]),
+    )
     for (const row of pinned) {
-      output.print(`${row.chainId} ${row.contract} ${row.pinnedAt.toISOString()} ${row.note ?? ''}`.trimEnd())
+      const source = pinSource(row)
+      output.print(`${row.chainId} ${row.contract} ${row.pinnedAt.toISOString()} ${source} ${row.note ?? ''}`.trimEnd())
+      const cursor = progress.get(`${row.chainId}:${row.contract}`)
+      if (cursor !== undefined) output.print(`  prewarm: next index ${cursor}`)
     }
     return 0
   }

@@ -3,11 +3,16 @@
  *
  *   node --import ./src/bin/register-hooks.ts ./src/bin/item-store.ts pin <chainId> <address> [--note <text>]
  */
-import { closeDb } from '../db/drizzle'
+import { closeDb, getDrizzle } from '../db/drizzle'
+import { listFollowProgress } from '../item-image/follow-storage'
 import { itemStore } from '../item-image/item-store'
 import { runItemStoreCommand } from '../item-image/item-store-command'
 
-runItemStoreCommand(process.argv.slice(2), { print: console.log, printError: console.error }, itemStore())
+runItemStoreCommand(
+  process.argv.slice(2),
+  { print: console.log, printError: console.error },
+  { ...itemStore(), listFollowProgress: () => listFollowProgress(getDrizzle()) },
+)
   .then(async (exitCode) => {
     await closeDb()
     process.exitCode = exitCode

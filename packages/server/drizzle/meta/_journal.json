@@ -260,6 +260,13 @@
       "when": 1798472403506,
       "tag": "0036_pinned_contract_name",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798473170533,
+      "tag": "0037_follow_configuration",
+      "breakpoints": true
     }
   ]
 }

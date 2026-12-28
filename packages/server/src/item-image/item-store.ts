@@ -86,6 +86,8 @@ export interface PinnedContract {
   pinnedAt: Date
   ownerId: string | null
   note: string | null
+  /** True when `ITEM_FOLLOWED_CONTRACTS` made the pin. */
+  fromConfiguration: boolean
 }
 
 /** The contract and, optionally, the token numbers an invalidation or a pin names. */
@@ -376,7 +378,8 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
         .values({ chainId, contract: address, note })
         .onConflictDoUpdate({
           target: [s.itemPinnedContract.chainId, s.itemPinnedContract.contract],
-          set: { note },
+          // A manual pin takes the row over from configuration, so removing the configuration cannot undo it.
+          set: { note, fromConfiguration: false },
         })
       // Stored hot items of the contract become pinned, so eviction can no longer reach them.
       await database.update(s.itemImage).set({ reason: 'pinned' }).where(contractRows(chainId, address))

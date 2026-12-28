@@ -267,3 +267,16 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
   }
   sendItemPicture(res, answer)
 }
+
+/**
+ * Answers one item on a chain the way the route does, without its budget or gate. Prewarming uses it; the answer is
+ * stored by the caller, as the route does.
+ *
+ * @param chainId The chain id.
+ * @param request The item.
+ * @returns The answer; `unavailable` when the chain is not configured.
+ */
+export async function answerItemPicture(chainId: number, request: ItemImageRequest): Promise<ItemImageAnswer> {
+  const reader = await readerFor(chainId)
+  return reader ? answererFor(chainId, reader)(request) : { kind: 'unavailable' }
+}

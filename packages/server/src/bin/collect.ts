@@ -11,6 +11,7 @@ import { isRefreshEnabled, refreshSubmodulesForProviders } from '../submodule-re
 import { publishAfterCollection } from '../ipfs/after-collection'
 import { runDailyChargeForProduction } from './daily-charge'
 import { invalidateStoredItemsAfterCollection } from '../item-image/invalidation-pass'
+import { followConfiguredContractsAfterCollection } from '../item-image/follow-pass'
 import { publishImagesWithSettings, publishListsWithSettings, publishingLock } from './ipfs-publishers'
 import { insertCollectPass } from '../db/collect-pass'
 import { persistGatewayScores, restoreGatewayScores } from '../db/gateway-scores'
@@ -61,6 +62,8 @@ async function runCollect() {
     await runDailyChargeForProduction({ log: console.log })
     // Forgets item pictures the chains' events made stale. It never throws, so it cannot fail the pass.
     await invalidateStoredItemsAfterCollection()
+    // Keeps the contracts of ITEM_FOLLOWED_CONTRACTS pinned and prewarmed. It never throws.
+    await followConfiguredContractsAfterCollection()
     // Publishing never throws; a failure is logged and the next pass runs as usual.
     ipfs = await publishAfterCollection({
       environment: process.env,

@@ -149,10 +149,15 @@ export function chainLogSource(chain: Chain, timeoutMs: number): ChainLogSource 
 export function drizzleInvalidationStorage(database: DrizzleDB, store: ItemStore): InvalidationStorage {
   return {
     async storedContracts() {
-      return database
+      const stored = await database
         .select({ chainId: s.itemImage.chainId, contract: s.itemImage.contract })
         .from(s.itemImage)
         .groupBy(s.itemImage.chainId, s.itemImage.contract)
+      // A pinned contract is watched before any of its items is stored, so its first picture is not left stale.
+      const pinned = await database
+        .select({ chainId: s.itemPinnedContract.chainId, contract: s.itemPinnedContract.contract })
+        .from(s.itemPinnedContract)
+      return [...stored, ...pinned]
     },
     async readProgress(chainId) {
       const [row] = await database

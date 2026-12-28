@@ -46,9 +46,32 @@ describe('runItemStoreCommand', () => {
     pinContract: vi.fn(async () => undefined),
     unpinContract: vi.fn(async () => 3),
     listPinnedContracts: vi.fn(async () => [
-      { chainId: 1, contract: CONTRACT.toLowerCase(), pinnedAt: new Date(0), ownerId: null, note: 'customer' },
-      { chainId: 369, contract: CONTRACT.toLowerCase(), pinnedAt: new Date(0), ownerId: null, note: null },
+      {
+        chainId: 1,
+        contract: CONTRACT.toLowerCase(),
+        pinnedAt: new Date(0),
+        ownerId: null,
+        note: 'customer',
+        fromConfiguration: false,
+      },
+      {
+        chainId: 369,
+        contract: CONTRACT.toLowerCase(),
+        pinnedAt: new Date(0),
+        ownerId: null,
+        note: null,
+        fromConfiguration: true,
+      },
+      {
+        chainId: 8453,
+        contract: CONTRACT.toLowerCase(),
+        pinnedAt: new Date(0),
+        ownerId: 'acct',
+        note: null,
+        fromConfiguration: false,
+      },
     ]),
+    listFollowProgress: vi.fn(async () => [{ chainId: 1, contract: CONTRACT.toLowerCase(), cursor: '4' }]),
   })
 
   it('pins through the store and reports it', async () => {
@@ -70,8 +93,11 @@ describe('runItemStoreCommand', () => {
   it('lists the pinned contracts, one line each, with a note only when there is one', async () => {
     const io = output()
     expect(await runItemStoreCommand(['list'], io, administration())).toBe(0)
-    expect(io.print).toHaveBeenNthCalledWith(1, `1 ${CONTRACT.toLowerCase()} ${new Date(0).toISOString()} customer`)
-    expect(io.print).toHaveBeenNthCalledWith(2, `369 ${CONTRACT.toLowerCase()} ${new Date(0).toISOString()}`)
+    const pinnedAt = new Date(0).toISOString()
+    expect(io.print).toHaveBeenNthCalledWith(1, `1 ${CONTRACT.toLowerCase()} ${pinnedAt} manual customer`)
+    expect(io.print).toHaveBeenNthCalledWith(2, '  prewarm: next index 4')
+    expect(io.print).toHaveBeenNthCalledWith(3, `369 ${CONTRACT.toLowerCase()} ${pinnedAt} configuration`)
+    expect(io.print).toHaveBeenNthCalledWith(4, `8453 ${CONTRACT.toLowerCase()} ${pinnedAt} account`)
   })
 
   it('exits 2 and touches nothing for a wrong command line', async () => {

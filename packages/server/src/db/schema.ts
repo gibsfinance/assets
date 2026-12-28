@@ -1036,6 +1036,22 @@ export const itemPinnedContract = pgTable(
     standard: text(),
     /** The contract's name() when it was pinned: trimmed, at most 128 characters. Null when it has none, or for a pin made before this column. */
     name: text(),
+    /** True when `ITEM_FOLLOWED_CONTRACTS` made this pin. Reconcile removes only these; a manual pin clears it. */
+    fromConfiguration: boolean('from_configuration').default(false).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.chainId, table.contract] })],
+)
+
+/**
+ * How far prewarming has read a followed contract's token list. `cursor` is the next index into the list, so a pass
+ * that runs out of budget resumes there. The list itself is chosen again each pass.
+ */
+export const itemFollowProgress = pgTable(
+  'item_follow_progress',
+  {
+    chainId: integer('chain_id').notNull(),
+    contract: text().notNull(),
+    cursor: text().default('0').notNull(),
   },
   (table) => [primaryKey({ columns: [table.chainId, table.contract] })],
 )
