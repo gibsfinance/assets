@@ -1,0 +1,82 @@
+/**
+ * @module item-image/chain-reader
+ * Reads one contract function on one chain, with a gas cap and a time limit. The outcome says whether
+ * the contract answered, reverted, or could not be reached. An RPC address can carry a key, so an
+ * error from the transport is never passed on: only its kind is kept.
+ */
+import {
+  type Abi,
+  type Chain,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  createPublicClient,
+  fallback,
+  http,
+} from 'viem'
+import { readContract } from 'viem/actions'
+
+/** One contract read. */
+export interface ContractRead {
+  address: `0x${string}`
+  abi: Abi
+  functionName: string
+  args: readonly unknown[]
+}
+
+/** What a read came back with: the value, a revert (the contract refused), or no answer from the chain. */
+export type ContractReadOutcome = { ok: true; value: unknown } | { ok: false; reason: 'reverted' | 'unavailable' }
+
+/** Reads one call against a chain. */
+export type ContractReader = (request: ContractRead) => Promise<ContractReadOutcome>
+
+/** Options for a reader. `read` is the viem call, replaced in tests. */
+export interface ChainReaderOptions {
+  chain: Chain
+  /** Time one call may take, per RPC address, in milliseconds. */
+  timeoutMs: number
+  /** Most gas one read may use. It bounds a contract that computes its answer on chain. */
+  gasCap: bigint
+  read?: typeof readContract
+}
+
+/**
+ * Build a reader for one chain. Its RPC addresses are tried in order.
+ *
+ * @param options The chain, the time limit, the gas cap and an optional read function.
+ * @returns A reader that never throws: a failure becomes `unavailable`.
+ */
+export function createChainReader({
+  chain,
+  timeoutMs,
+  gasCap,
+  read = readContract,
+}: ChainReaderOptions): ContractReader {
+  const urls = chain.rpcUrls.default.http
+  if (urls.length === 0) return async () => ({ ok: false, reason: 'unavailable' })
+  const client = createPublicClient({
+    chain,
+    transport: fallback(urls.map((url) => http(url, { timeout: timeoutMs, retryCount: 0 }))),
+  })
+  return async (request) => {
+    try {
+      const value: unknown = await read(client, { ...request, gas: gasCap } as Parameters<typeof readContract>[1])
+      return { ok: true, value }
+    } catch (error) {
+      return { ok: false, reason: classifyReadError(error) }
+    }
+  }
+}
+
+/**
+ * Whether a failed read is the contract refusing (a revert, or no data where a value was due), or the
+ * chain failing. The message of the second kind is dropped, because it names the RPC address.
+ *
+ * @param error The error viem threw.
+ * @returns `reverted` when the contract answered with a refusal, otherwise `unavailable`.
+ */
+function classifyReadError(error: unknown): 'reverted' | 'unavailable' {
+  const refused = (error as { walk?: (test: (inner: unknown) => boolean) => unknown }).walk?.(
+    (inner) => inner instanceof ContractFunctionRevertedError || inner instanceof ContractFunctionZeroDataError,
+  )
+  return refused ? 'reverted' : 'unavailable'
+}
