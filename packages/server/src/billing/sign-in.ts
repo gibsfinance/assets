@@ -6,7 +6,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { verifyMessage, type Hex } from 'viem'
-import { generateSiweNonce, parseSiweMessage, validateSiweMessage } from 'viem/siwe'
+import { parseSiweMessage, validateSiweMessage } from 'viem/siwe'
 import type { BillingStore } from './store'
 
 /** How long a sign-in nonce stays usable. */
@@ -27,15 +27,18 @@ export type SignInOutcome = { ok: true; walletAddress: string } | { ok: false }
  * @returns The nonce and the time it stops being usable.
  */
 export const issueSignInNonce = async (input: { store: BillingStore; now: Date }) => {
-  const nonce = generateSiweNonce()
+  // viem's generateSiweNonce uses Math.random, which an attacker can predict. Node's CSPRNG is used instead.
+  const nonce = randomBytes(16).toString('hex')
   const expiresAt = new Date(input.now.getTime() + SIGN_IN_NONCE_LIFETIME_MS)
   await input.store.saveNonce({ nonce, expiresAt })
   return { nonce, expiresAt }
 }
 
 /**
- * Checks a signed sign-in message. The nonce is consumed first, so a message can be accepted only once,
- * even if the same message is sent twice at the same moment. Each later check is a refusal, not an error.
+ * Checks a signed sign-in message. Every check that needs no storage runs first (fields, chain, expiry, and
+ * the signature), so a bad request cannot use up a nonce. The nonce is consumed last, just before the account
+ * is created, so a message can be accepted only once even if it is sent twice at the same moment. Each later
+ * check is a refusal, not an error.
  *
  * @param input.store - Where nonces and accounts are kept.
  * @param input.message - The EIP-4361 text the wallet signed.
@@ -55,8 +58,6 @@ export const verifySignIn = async (input: {
 }): Promise<SignInOutcome> => {
   const parsed = parseSiweMessage(input.message)
   if (!parsed.address || !parsed.nonce) return { ok: false }
-  const consumed = await input.store.consumeNonce({ nonce: parsed.nonce, now: input.now })
-  if (!consumed) return { ok: false }
   const fieldsValid = validateSiweMessage({
     message: parsed,
     domain: input.domain,
@@ -66,6 +67,8 @@ export const verifySignIn = async (input: {
   if (!fieldsValid || parsed.chainId !== input.chainId) return { ok: false }
   const signed = await isSignedBy({ address: parsed.address, message: input.message, signature: input.signature })
   if (!signed) return { ok: false }
+  const consumed = await input.store.consumeNonce({ nonce: parsed.nonce, now: input.now })
+  if (!consumed) return { ok: false }
   const walletAddress = parsed.address.toLowerCase()
   await input.store.ensureAccount(walletAddress)
   return { ok: true, walletAddress }

@@ -54,6 +54,13 @@ describe('issueSignInNonce', () => {
     const second = await issueSignInNonce({ store, now: NOW })
     expect(first.nonce).not.toBe(second.nonce)
   })
+
+  it('draws the nonce from the cryptographic source, as 32 hex characters', async () => {
+    const store = createMemoryBillingStore()
+    const issued = await issueSignInNonce({ store, now: NOW })
+    // viem's generateSiweNonce gives 12 alphanumeric characters from Math.random, so this shape rules it out.
+    expect(issued.nonce).toMatch(/^[0-9a-f]{32}$/)
+  })
 })
 
 describe('verifySignIn', () => {
@@ -146,6 +153,19 @@ describe('verifySignIn', () => {
       now: NOW,
     })
     expect(outcome).toEqual({ ok: false })
+  })
+
+  it('leaves the nonce usable after a bad signature, so only a valid sign-in uses it up', async () => {
+    const store = createMemoryBillingStore()
+    const { nonce } = await issueSignInNonce({ store, now: NOW })
+    const { message, signature } = await signedMessage({ nonce })
+    const other = privateKeyToAccount(generatePrivateKey())
+    const forged = await other.signMessage({ message })
+    const refused = await verifySignIn({ store, message, signature: forged, domain: DOMAIN, chainId: CHAIN_ID, now: NOW })
+    expect(refused).toEqual({ ok: false })
+    expect(store.nonces.has(nonce)).toBe(true)
+    const accepted = await verifySignIn({ store, message, signature, domain: DOMAIN, chainId: CHAIN_ID, now: NOW })
+    expect(accepted).toEqual({ ok: true, walletAddress: wallet.address.toLowerCase() })
   })
 
   it('refuses text with no address or nonce', async () => {
