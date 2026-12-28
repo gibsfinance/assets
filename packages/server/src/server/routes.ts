@@ -3,6 +3,8 @@ import { router as imageRouter } from './image'
 import { router as imageSubmitRouter } from './image-submit'
 import { router as listRouter } from './list'
 import { router as networksRouter } from './networks'
+import { createAccountRouter } from './account'
+import { getProductionBillingStore } from '../billing/postgres-store'
 import { router as statsRouter } from './stats'
 import { router as githubRouter } from './github'
 import { router as submissionsRouter } from './submissions'
@@ -66,6 +68,15 @@ router.get(
 router.use('/list', listRouter)
 
 router.use('/networks', networksRouter)
+
+// gib.show/account: wallet sign-in, the session, and the credit ledger
+router.use(
+  '/account',
+  createAccountRouter({
+    getStore: getProductionBillingStore,
+    settings: config.billing,
+  }),
+)
 
 // gib.show/stats
 router.use('/stats', statsRouter)

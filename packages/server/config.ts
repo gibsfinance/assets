@@ -4,6 +4,7 @@ import { readLimit } from './src/runtime/read-limit'
 import { readSwitch } from './src/runtime/read-switch'
 import { readHostnames } from './src/runtime/read-hostnames'
 import { readEtherscanSettings } from './src/collect/etherscan-settings'
+import { readBillingSettings } from './src/billing/settings'
 
 const database = {
   url: process.env.DATABASE_URL || 'postgres://gibassets:password@localhost:5876/gibassets',
@@ -142,6 +143,12 @@ const etherscan = readEtherscanSettings(process.env)
 const docsHostnames = readHostnames(process.env.DOCS_HOSTNAMES)
 
 /**
+ * Billing settings (wallet sign-in, credits, x402 top-ups). See `src/billing/settings.ts`. The price
+ * values are placeholders until the owner sets them. Read once, so a bad value stops start-up by name.
+ */
+const billing = readBillingSettings(process.env)
+
+/**
  * Lower-case name of the request header that carries the real client address, for example
  * `cf-connecting-ip` behind the Cloudflare proxy or tunnel (CLIENT_ADDRESS_HEADER). Empty, the
  * default, trusts no header. Set it only when the server can be reached through that proxy alone:
@@ -168,4 +175,5 @@ export default {
   etherscan,
   docsHostnames,
   clientAddressHeader,
+  billing,
 }

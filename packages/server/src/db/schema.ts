@@ -862,3 +862,82 @@ export const collectPass = pgTable(
   },
   (table) => [index('collect_pass_ended_at_index').on(table.endedAt)],
 )
+
+/**
+ * A signed-in wallet. The primary key is the lower-case wallet address, so an account is the wallet and
+ * nothing else (no email, no password). See `billing/sign-in.ts`.
+ */
+export const account = pgTable('account', {
+  walletAddress: text('wallet_address').primaryKey().notNull(),
+  createdAt: timestamp('created_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+})
+
+/**
+ * One row per signed-in browser. Only the SHA-256 of the session token is stored, so a copy of this
+ * table cannot be replayed as a cookie.
+ */
+export const accountSession = pgTable(
+  'account_session',
+  {
+    tokenHash: text('token_hash').primaryKey().notNull(),
+    walletAddress: text('wallet_address')
+      .notNull()
+      .references(() => account.walletAddress, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { precision: 3, withTimezone: true, mode: 'date' }).notNull(),
+    createdAt: timestamp('created_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+  },
+  (table) => [index('account_session_wallet_address_index').on(table.walletAddress)],
+)
+
+/**
+ * A one-time sign-in nonce. Consuming it is a single DELETE that returns the row, so a signed message
+ * can be accepted once even when two requests race.
+ */
+export const signInNonce = pgTable(
+  'sign_in_nonce',
+  {
+    nonce: text().primaryKey().notNull(),
+    expiresAt: timestamp('expires_at', { precision: 3, withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [index('sign_in_nonce_expires_at_index').on(table.expiresAt)],
+)
+
+/**
+ * Append-only credit ledger. Amounts are whole micro-dollars (1,000,000 is one dollar). Rows are only
+ * inserted. A top-up carries its chain and transaction hash, and the unique pair means one payment
+ * can credit an account once.
+ */
+export const creditLedger = pgTable(
+  'credit_ledger',
+  {
+    id: bigint({ mode: 'number' }).generatedAlwaysAsIdentity().primaryKey(),
+    walletAddress: text('wallet_address')
+      .notNull()
+      .references(() => account.walletAddress),
+    amountMicroDollars: bigint('amount_micro_dollars', { mode: 'number' }).notNull(),
+    kind: text().notNull(),
+    chain: text(),
+    transactionHash: text('transaction_hash'),
+    createdAt: timestamp('created_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique('credit_ledger_chain_transaction_hash_key').on(table.chain, table.transactionHash),
+    index('credit_ledger_wallet_address_index').on(table.walletAddress),
+  ],
+)
+
+/** Daily usage per account, written by the daily charge job (a later phase). */
+export const usageDaily = pgTable(
+  'usage_daily',
+  {
+    walletAddress: text('wallet_address')
+      .notNull()
+      .references(() => account.walletAddress),
+    day: text().notNull(),
+    contractsPinned: integer('contracts_pinned').default(0).notNull(),
+    itemsStored: bigint('items_stored', { mode: 'number' }).default(0).notNull(),
+    bytesStored: bigint('bytes_stored', { mode: 'number' }).default(0).notNull(),
+    amountChargedMicroDollars: bigint('amount_charged_micro_dollars', { mode: 'number' }).default(0).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.walletAddress, table.day] })],
+)
