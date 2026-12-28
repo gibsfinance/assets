@@ -32,11 +32,11 @@ describe('outcomeOfResponse', () => {
     expect(outcomeOfResponse({ ok: true, status: 200 }, 250)).toEqual({ kind: 'served', elapsedMs: 250 })
   })
 
-  it.each([429, 403, 500, 503])('counts %i as a refusal by the gateway', (status) => {
+  it.each([429, 502, 503])('counts %i as a refusal by the gateway', (status) => {
     expect(outcomeOfResponse({ ok: false, status }, 10)).toEqual({ kind: 'refused' })
   })
 
-  it.each([404, 400, 410])('counts %i as about the file, not the gateway', (status) => {
+  it.each([404, 400, 410, 403, 500, 504])('counts %i as about the file, not the gateway', (status) => {
     expect(outcomeOfResponse({ ok: false, status }, 10)).toEqual({ kind: 'neutral' })
   })
 })
@@ -185,10 +185,10 @@ describe('orderGatewayCandidates', () => {
     expect(ordered.map((candidate) => candidate.origin)).toEqual([PINATA, FILEBASE, RETIRED])
   })
 
-  it('skips a gateway inside its pause', () => {
+  it('moves a gateway inside its pause behind every other, retired hosts included', () => {
     const scores = refuseTimes({}, FILEBASE, GATEWAY_REFUSALS_BEFORE_PAUSE, NOW)
     const ordered = orderGatewayCandidates(scores, [configuredFilebase, configuredPinata, retiredHost], NOW)
-    expect(ordered.map((candidate) => candidate.origin)).toEqual([PINATA, RETIRED])
+    expect(ordered.map((candidate) => candidate.origin)).toEqual([PINATA, RETIRED, FILEBASE])
   })
 
   it('gives a gateway whose pause has just ended its trial first in its group', () => {
@@ -210,12 +210,12 @@ describe('orderGatewayCandidates', () => {
     expect(ordered.map((candidate) => candidate.origin)).toEqual([FILEBASE, PINATA, RETIRED])
   })
 
-  it('returns only the gateway whose pause ends first when every gateway is paused', () => {
+  it('keeps paused gateways at the end, the soonest to end first, so a file only they hold is still reached', () => {
     const filebaseState = refuseTimes({}, FILEBASE, GATEWAY_REFUSALS_BEFORE_PAUSE, NOW)
     // Pinata's pause starts later, so it ends later than Filebase's.
     const scores = refuseTimes(filebaseState, PINATA, GATEWAY_REFUSALS_BEFORE_PAUSE, NOW + 5 * 60 * 1000)
-    const ordered = orderGatewayCandidates(scores, [configuredPinata, configuredFilebase], NOW)
-    expect(ordered.map((candidate) => candidate.origin)).toEqual([FILEBASE])
+    const ordered = orderGatewayCandidates(scores, [configuredPinata, configuredFilebase, retiredHost], NOW)
+    expect(ordered.map((candidate) => candidate.origin)).toEqual([RETIRED, FILEBASE, PINATA])
   })
 
   it('returns nothing when there are no candidates', () => {
@@ -237,7 +237,7 @@ describe('createGatewayScoreStore', () => {
           { origin: PINATA, retired: false },
         ])
         .map((c) => c.origin),
-    ).toEqual([PINATA])
+    ).toEqual([PINATA, FILEBASE])
     nowMs += GATEWAY_FIRST_PAUSE_MS
     expect(
       store

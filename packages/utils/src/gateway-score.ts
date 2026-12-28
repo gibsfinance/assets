@@ -2,9 +2,9 @@
  * @module gateway-score
  * Decides which IPFS gateway to ask first, and when to stop asking one that keeps refusing.
  *
- * A gateway counts a refusal only when it answers 429, 403 or a 5xx, or when a connection fails or times out.
+ * A gateway counts a refusal only when it answers 429, 502 or 503, or when a connection fails.
  * A 404 or any other answer is about the file, not the gateway, so it changes nothing. After
- * `GATEWAY_REFUSALS_BEFORE_PAUSE` refusals in a row a gateway is skipped for `GATEWAY_FIRST_PAUSE_MS`. The pause
+ * `GATEWAY_REFUSALS_BEFORE_PAUSE` refusals in a row a gateway moves to the end of the order for `GATEWAY_FIRST_PAUSE_MS`. The pause
  * doubles each time the gateway still refuses after a pause, up to `GATEWAY_LONGEST_PAUSE_MS`. A gateway whose
  * pause has ended gets one trial request: a served answer resets it, and a refusal doubles the pause again.
  *
@@ -106,8 +106,9 @@ export const outcomeOfResponse = (response: { ok: boolean; status: number }, ela
   return { kind: 'neutral' }
 }
 
-/** 429 (too many requests), 403 (forbidden to servers) and any 5xx are the gateway refusing, not the file missing. */
-const isRefusingStatus = (status: number) => status === 429 || status === 403 || status >= 500
+// Only answers about the gateway itself. A gateway answers 403, 500 or 504 for one file it cannot or will not
+// serve, so counting those would let a few dead files pause a working gateway for everyone.
+const isRefusingStatus = (status: number) => status === 429 || status === 502 || status === 503
 
 /**
  * Says what a failed attempt tells us. A connection failure or a timeout is the gateway's, but a request the caller
@@ -200,7 +201,11 @@ export const orderGatewayCandidates = <T extends GatewayCandidate>(
   nowMs: number,
 ): T[] => {
   const available = candidates.filter((candidate) => !isGatewayPaused(scores, candidate.origin, nowMs))
-  if (available.length === 0) return soonestToEnd(scores, candidates)
+  // A paused gateway is tried last, never dropped: it may be the only one that holds the file.
+  const paused = _.sortBy(
+    candidates.filter((candidate) => isGatewayPaused(scores, candidate.origin, nowMs)),
+    (candidate) => statsOf(scores, candidate.origin).pausedUntilMs,
+  )
   const byTrialThenScore = (a: T, b: T) => {
     const aIsTrial = isTrial(scores, a.origin, nowMs)
     const bIsTrial = isTrial(scores, b.origin, nowMs)
@@ -209,7 +214,7 @@ export const orderGatewayCandidates = <T extends GatewayCandidate>(
   }
   const configured = available.filter((candidate) => !candidate.retired).sort(byTrialThenScore)
   const retired = available.filter((candidate) => candidate.retired).sort(byTrialThenScore)
-  return [...configured, ...retired]
+  return [...configured, ...retired, ...paused]
 }
 
 /** A gateway whose pause has ended and that has not been served since. */
@@ -219,10 +224,6 @@ const isTrial = (scores: GatewayScores, origin: string, nowMs: number): boolean 
 }
 
 /** Every place is paused: return the one whose pause ends first, or nothing when there are no places. */
-const soonestToEnd = <T extends GatewayCandidate>(scores: GatewayScores, candidates: readonly T[]): T[] => {
-  const soonest = _.minBy(candidates, (candidate) => statsOf(scores, candidate.origin).pausedUntilMs)
-  return soonest ? [soonest] : []
-}
 
 /** The shell around the pure functions: holds the state for one process and reads the clock. */
 export type GatewayScoreStore = {

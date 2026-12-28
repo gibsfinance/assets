@@ -1,5 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { responseToBuffer, urlToPossibleLocations, retry, cacheResult, limitByTime, limitBy, cancelAllRequests, getLimiter, fetch as iterativeFetch, gatewayScores } from './fetch'
+import {
+  responseToBuffer,
+  urlToPossibleLocations,
+  retry,
+  cacheResult,
+  limitByTime,
+  limitBy,
+  cancelAllRequests,
+  getLimiter,
+  fetch as iterativeFetch,
+  gatewayScores,
+} from './fetch'
 import { createGatewayScoreStore, GATEWAY_FIRST_PAUSE_MS, GATEWAY_REFUSALS_BEFORE_PAUSE } from './gateway-score'
 
 describe('responseToBuffer', () => {
@@ -46,7 +57,10 @@ describe('urlToPossibleLocations', () => {
     const working = ['https://ipfs.filebase.io/ipfs/', 'https://gateway.pinata.cloud/ipfs/']
 
     it('is fetched through the working gateways first, keeping the named one last', () => {
-      const urls = urlToPossibleLocations('https://ipfs.io/ipfs/QmUmN7Be3LLHiEwcVZDm6WsPjcTddWsc6C7hrLCmPzsanv?filename=list.json', working)
+      const urls = urlToPossibleLocations(
+        'https://ipfs.io/ipfs/QmUmN7Be3LLHiEwcVZDm6WsPjcTddWsc6C7hrLCmPzsanv?filename=list.json',
+        working,
+      )
       expect(urls.map(String)).toEqual([
         'https://ipfs.filebase.io/ipfs/QmUmN7Be3LLHiEwcVZDm6WsPjcTddWsc6C7hrLCmPzsanv',
         'https://gateway.pinata.cloud/ipfs/QmUmN7Be3LLHiEwcVZDm6WsPjcTddWsc6C7hrLCmPzsanv',
@@ -81,7 +95,11 @@ describe('urlToPossibleLocations', () => {
     })
 
     it('leaves working gateways and ordinary hosts alone', () => {
-      for (const url of ['https://gateway.pinata.cloud/ipfs/QmX', 'https://example.com/ipfs/QmX', 'https://ipfs.io/not-ipfs/QmX']) {
+      for (const url of [
+        'https://gateway.pinata.cloud/ipfs/QmX',
+        'https://example.com/ipfs/QmX',
+        'https://ipfs.io/not-ipfs/QmX',
+      ]) {
         expect(urlToPossibleLocations(url, working).map(String)).toEqual([url])
       }
     })
@@ -108,9 +126,7 @@ describe('retry', () => {
   })
 
   it('retries on failure then succeeds', async () => {
-    const fn = vi.fn()
-      .mockRejectedValueOnce(new Error('fail 1'))
-      .mockResolvedValue('ok')
+    const fn = vi.fn().mockRejectedValueOnce(new Error('fail 1')).mockResolvedValue('ok')
     const result = await retry(fn, { attempts: 3, delay: 10 })
     expect(result).toBe('ok')
     expect(fn).toHaveBeenCalledTimes(2)
@@ -138,8 +154,7 @@ describe('retry', () => {
       throw new Error('fail')
     })
 
-    await expect(retry(fn, { attempts: 3, delay: 10, signal: controller.signal }))
-      .rejects.toThrow('aborted')
+    await expect(retry(fn, { attempts: 3, delay: 10, signal: controller.signal })).rejects.toThrow('aborted')
 
     // Only one attempt ran — the between-attempts abort check cut the loop short
     expect(fn).toHaveBeenCalledTimes(1)
@@ -432,8 +447,7 @@ describe('getLimiter', () => {
 // ---------------------------------------------------------------------------
 
 /** Build a minimal Response-like object that satisfies the fetch contract. */
-const makeOkResponse = (body = 'ok'): Response =>
-  new Response(body, { status: 200 })
+const makeOkResponse = (body = 'ok'): Response => new Response(body, { status: 200 })
 
 describe('fetch (iterativeIpfsCompatableFetch)', () => {
   beforeEach(() => {
@@ -470,9 +484,7 @@ describe('fetch (iterativeIpfsCompatableFetch)', () => {
 
   it('tries the next IPFS domain when the first fails', async () => {
     const mockResponse = makeOkResponse('second domain content')
-    vi.mocked(global.fetch)
-      .mockRejectedValueOnce(new Error('first domain unavailable'))
-      .mockResolvedValue(mockResponse)
+    vi.mocked(global.fetch).mockRejectedValueOnce(new Error('first domain unavailable')).mockResolvedValue(mockResponse)
 
     const ipfsDomains = ['https://ipfs.io/ipfs/', 'https://cloudflare-ipfs.com/ipfs/']
     const response = await iterativeFetch('ipfs://QmTestHash456', undefined, ipfsDomains)
@@ -487,7 +499,10 @@ describe('fetch (iterativeIpfsCompatableFetch)', () => {
       .mockResolvedValueOnce(new Response('switching to a service worker gateway', { status: 429 }))
       .mockResolvedValue(served)
 
-    const response = await iterativeFetch('ipfs://QmGateway429', undefined, ['https://a.example/ipfs/', 'https://b.example/ipfs/'])
+    const response = await iterativeFetch('ipfs://QmGateway429', undefined, [
+      'https://a.example/ipfs/',
+      'https://b.example/ipfs/',
+    ])
 
     expect(global.fetch).toHaveBeenCalledTimes(2)
     expect(vi.mocked(global.fetch).mock.calls[1]?.[0].toString()).toBe('https://b.example/ipfs/QmGateway429')
@@ -501,7 +516,11 @@ describe('fetch (iterativeIpfsCompatableFetch)', () => {
       .mockResolvedValueOnce(new Response('busy', { status: 429 }))
       .mockResolvedValueOnce(last)
 
-    const response = await iterativeFetch('ipfs://QmAllRefuse', undefined, ['https://a.example/ipfs/', 'https://b.example/ipfs/', 'https://c.example/ipfs/'])
+    const response = await iterativeFetch('ipfs://QmAllRefuse', undefined, [
+      'https://a.example/ipfs/',
+      'https://b.example/ipfs/',
+      'https://c.example/ipfs/',
+    ])
 
     expect(response).toBe(last)
   })
@@ -520,9 +539,7 @@ describe('fetch (iterativeIpfsCompatableFetch)', () => {
       .mockRejectedValueOnce(new Error('second failed'))
 
     const ipfsDomains = ['https://ipfs.io/ipfs/', 'https://cloudflare-ipfs.com/ipfs/']
-    await expect(
-      iterativeFetch('ipfs://QmTestHashFail', undefined, ipfsDomains),
-    ).rejects.toThrow('second failed')
+    await expect(iterativeFetch('ipfs://QmTestHashFail', undefined, ipfsDomains)).rejects.toThrow('second failed')
   })
 
   it('respects an already-aborted signal and rejects without calling fetch', async () => {
@@ -531,9 +548,7 @@ describe('fetch (iterativeIpfsCompatableFetch)', () => {
 
     vi.mocked(global.fetch).mockResolvedValue(makeOkResponse())
 
-    await expect(
-      iterativeFetch('https://example.com/data', { signal: controller.signal }),
-    ).rejects.toThrow()
+    await expect(iterativeFetch('https://example.com/data', { signal: controller.signal })).rejects.toThrow()
 
     // fetch itself should not have been called — the abort check happens before the network call
     expect(global.fetch).not.toHaveBeenCalled()
@@ -562,13 +577,12 @@ describe('fetch (iterativeIpfsCompatableFetch)', () => {
     const controller = new AbortController()
 
     // Mock fetch to hang until its signal aborts
-    vi.mocked(global.fetch).mockImplementation((_url, options) =>
-      new Promise((_, reject) => {
-        const sig = (options as RequestInit | undefined)?.signal
-        sig?.addEventListener('abort', () =>
-          reject(new DOMException('Aborted', 'AbortError')),
-        )
-      }),
+    vi.mocked(global.fetch).mockImplementation(
+      (_url, options) =>
+        new Promise((_, reject) => {
+          const sig = (options as RequestInit | undefined)?.signal
+          sig?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        }),
     )
 
     const promise = iterativeFetch('https://midflight-abort.example.com/data', {
@@ -643,7 +657,10 @@ describe('fetch gateway scoring', () => {
     for (let request = 0; request < GATEWAY_REFUSALS_BEFORE_PAUSE; request += 1) {
       await iterativeFetch(`ipfs://QmRefuse${request}`, undefined, [FIRST, SECOND], store)
     }
-    expect(store.snapshot()[FIRST_ORIGIN]).toMatchObject({ refusalsInRow: GATEWAY_REFUSALS_BEFORE_PAUSE, pauseMs: GATEWAY_FIRST_PAUSE_MS })
+    expect(store.snapshot()[FIRST_ORIGIN]).toMatchObject({
+      refusalsInRow: GATEWAY_REFUSALS_BEFORE_PAUSE,
+      pauseMs: GATEWAY_FIRST_PAUSE_MS,
+    })
 
     vi.mocked(global.fetch).mockClear()
     await iterativeFetch('ipfs://QmSkipped', undefined, [FIRST, SECOND], store)
@@ -686,7 +703,9 @@ describe('fetch gateway scoring', () => {
     const controller = new AbortController()
     controller.abort()
     for (let request = 0; request < GATEWAY_REFUSALS_BEFORE_PAUSE * 2; request += 1) {
-      await expect(iterativeFetch(`ipfs://QmAbandoned${request}`, { signal: controller.signal }, [FIRST, SECOND], store)).rejects.toThrow()
+      await expect(
+        iterativeFetch(`ipfs://QmAbandoned${request}`, { signal: controller.signal }, [FIRST, SECOND], store),
+      ).rejects.toThrow()
     }
     expect(store.snapshot()).toEqual({})
   })
@@ -704,6 +723,42 @@ describe('fetch gateway scoring', () => {
     await iterativeFetch('https://plain.example/logo.png', undefined, [FIRST], store)
     await iterativeFetch('https://plain.example/logo.png', undefined, [], store)
     expect(store.snapshot()).toEqual({})
+  })
+
+  it('never scores a retired host, which can name the file in its host name', async () => {
+    const store = storeWithClock()
+    vi.mocked(global.fetch).mockImplementation(async (input) =>
+      input.toString().startsWith(FIRST) ? new Response('busy', { status: 503 }) : makeOkResponse('served'),
+    )
+    await iterativeFetch('https://ipfs.io/ipfs/QmRetired/a.png', undefined, [FIRST], store)
+    expect(calledUrls()).toEqual([`${FIRST}QmRetired/a.png`, 'https://ipfs.io/ipfs/QmRetired/a.png'])
+    expect(Object.keys(store.snapshot())).toEqual([FIRST_ORIGIN])
+  })
+
+  it('never counts a 504 for one file against a gateway', async () => {
+    const store = storeWithClock()
+    await preferFirstThenFail(store, async () => new Response('timed out finding the file', { status: 504 }))
+    for (let request = 0; request < GATEWAY_REFUSALS_BEFORE_PAUSE * 2; request += 1) {
+      await iterativeFetch(`ipfs://QmDead${request}`, undefined, [FIRST, SECOND], store)
+    }
+    expect(store.snapshot()[FIRST_ORIGIN]).toMatchObject({ refusalsInRow: 0, pausedUntilMs: 0 })
+  })
+
+  it('still asks a paused gateway, last, when no other one serves the file', async () => {
+    const store = storeWithClock()
+    await preferFirstThenFail(store, async () => new Response('busy', { status: 429 }))
+    for (let request = 0; request < GATEWAY_REFUSALS_BEFORE_PAUSE; request += 1) {
+      await iterativeFetch(`ipfs://QmRefuse${request}`, undefined, [FIRST, SECOND], store)
+    }
+    vi.mocked(global.fetch).mockReset()
+    vi.mocked(global.fetch).mockImplementation(async (input) =>
+      input.toString().startsWith(FIRST)
+        ? makeOkResponse('only the first holds it')
+        : new Response('missing', { status: 404 }),
+    )
+    const response = await iterativeFetch('ipfs://QmOnlyFirst', undefined, [FIRST, SECOND], store)
+    expect(calledUrls()).toEqual([`${SECOND}QmOnlyFirst`, `${FIRST}QmOnlyFirst`])
+    expect(response.ok).toBe(true)
   })
 
   it('records the time a served answer took', async () => {
