@@ -72,13 +72,7 @@ describe('createChainReader with an OffchainLookup revert (ERC-3668)', () => {
   const revertData = encodeErrorResult({
     abi: offchainLookupAbi,
     errorName: 'OffchainLookup',
-    args: [
-      '0x0000000000000000000000000000000000000001',
-      ['https://internal.example/ccip'],
-      '0x',
-      '0x00000000',
-      '0x',
-    ],
+    args: ['0x0000000000000000000000000000000000000001', ['https://internal.example/ccip'], '0x', '0x00000000', '0x'],
   })
 
   it('makes no request to the URLs the contract names, and reports the revert', async () => {
@@ -93,7 +87,9 @@ describe('createChainReader with an OffchainLookup revert (ERC-3668)', () => {
         gasCap: 5n,
         read: readContract,
       })
-      const abi = [{ type: 'function', name: 'f', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] }] as const
+      const abi = [
+        { type: 'function', name: 'f', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
+      ] as const
       const outcome = await reader({ ...request, abi, functionName: 'f' })
       const urls = fetchMock.mock.calls.map((call) => call[0])
       expect(urls).not.toContain('https://internal.example/ccip')
