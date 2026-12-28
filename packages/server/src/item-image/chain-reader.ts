@@ -12,6 +12,7 @@ import {
   createPublicClient,
   fallback,
   http,
+  RpcRequestError,
 } from 'viem'
 import { readContract } from 'viem/actions'
 
@@ -79,7 +80,17 @@ export function createChainReader({
  */
 function classifyReadError(error: unknown): 'reverted' | 'unavailable' {
   const refused = (error as { walk?: (test: (inner: unknown) => boolean) => unknown }).walk?.(
-    (inner) => inner instanceof ContractFunctionRevertedError || inner instanceof ContractFunctionZeroDataError,
+    (inner) =>
+      inner instanceof ContractFunctionRevertedError ||
+      inner instanceof ContractFunctionZeroDataError ||
+      isEvmExecutionError(inner),
   )
   return refused ? 'reverted' : 'unavailable'
+}
+
+/** An EVM execution failure the node returns as an RPC error (code -32003), such as an invalid opcode. The node ran the call. */
+const EVM_EXECUTION_FAILURE = /^EVM error|execution reverted/i
+
+function isEvmExecutionError(error: unknown): boolean {
+  return error instanceof RpcRequestError && EVM_EXECUTION_FAILURE.test(error.details)
 }

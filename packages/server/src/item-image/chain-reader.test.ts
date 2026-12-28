@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ContractFunctionRevertedError, encodeErrorResult, type Chain } from 'viem'
+import { ContractFunctionRevertedError, encodeErrorResult, RpcRequestError, type Chain } from 'viem'
 import { readContract } from 'viem/actions'
 import { createChainReader } from './chain-reader'
 
@@ -24,6 +24,31 @@ describe('createChainReader', () => {
     })
     expect(await reader(request)).toEqual({ ok: true, value: 'value' })
     expect(read.mock.calls[0]?.[1]).toMatchObject({ gas: 5n, functionName: 'f' })
+  })
+
+  it('reports an EVM execution failure the node returns as an RPC error as reverted, not unavailable', async () => {
+    // CryptoPunks has no ERC-165: a call to its fallback hits an invalid opcode.
+    const read = async () => {
+      throw new RpcRequestError({
+        body: { method: 'eth_call' },
+        url: 'https://rpc.example',
+        error: { code: -32003, message: 'EVM error: InvalidFEOpcode' },
+      })
+    }
+    const reader = createChainReader({ chain: chainWith(['https://rpc.example']), timeoutMs: 10, gasCap: 5n, read })
+    expect(await reader(request)).toEqual({ ok: false, reason: 'reverted' })
+  })
+
+  it('still reports an ordinary RPC failure as unavailable', async () => {
+    const read = async () => {
+      throw new RpcRequestError({
+        body: { method: 'eth_call' },
+        url: 'https://rpc.example',
+        error: { code: -32005, message: 'rate limit exceeded' },
+      })
+    }
+    const reader = createChainReader({ chain: chainWith(['https://rpc.example']), timeoutMs: 10, gasCap: 5n, read })
+    expect(await reader(request)).toEqual({ ok: false, reason: 'unavailable' })
   })
 
   it('reports a revert as reverted', async () => {
