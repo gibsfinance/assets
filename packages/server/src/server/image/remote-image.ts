@@ -288,8 +288,14 @@ export function createRemoteImageLoader({
 }
 
 /**
+ * The one sanitizer pool for every picture that comes from outside: downloaded link-mode images and pictures
+ * embedded in token metadata. One pool means one place limit and one set of worker threads.
+ */
+export const sharedSanitizer: SanitizerRunner = createSanitizerPool()
+
+/**
  * The one reader of link-mode images that every route shares (resize, plate and sprite). One
  * instance means one download limit, one cache and one failure memory for all outbound fetches, so
  * a client cannot multiply the server's outbound work by spreading requests over several routes.
  */
-export const sharedRemoteImages: RemoteImageLoader = createRemoteImageLoader()
+export const sharedRemoteImages: RemoteImageLoader = createRemoteImageLoader({ sanitizer: sharedSanitizer })

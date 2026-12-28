@@ -5,16 +5,30 @@ import { getItemImage } from './item-handlers'
 const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   loaderLoad: vi.fn(),
-  sanitize: vi.fn(async (bytes: Buffer) => bytes),
+  sanitize: vi.fn(async (request: { bytes: Buffer }) => ({ status: 'sanitized', bytes: request.bytes })),
   gateFull: { value: false },
+  placeFree: { value: true },
+  fetchMetadataText: vi.fn(),
+  shed: Symbol('remote-image-shed'),
 }))
 
 vi.mock('../../chains', () => ({
   default: () => ({ mainnet: { id: 1, name: 'mainnet', rpcUrls: { default: { http: ['https://rpc.example/key'] } } } }),
 }))
 vi.mock('../../item-image/chain-reader', () => ({ createChainReader: () => mocks.read }))
-vi.mock('./remote-image', () => ({ sharedRemoteImages: { load: mocks.loaderLoad } }))
-vi.mock('../../sanitize', () => ({ sanitizeImage: mocks.sanitize }))
+vi.mock('./remote-image', () => ({
+  REMOTE_IMAGE_SHED: mocks.shed,
+  sharedRemoteImages: { load: mocks.loaderLoad },
+  sharedSanitizer: {
+    reserve: () => (mocks.placeFree.value ? { release: () => undefined } : null),
+    run: mocks.sanitize,
+  },
+}))
+vi.mock('../../item-image/item-metadata', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../item-image/item-metadata')>()),
+  fetchMetadataText: mocks.fetchMetadataText,
+}))
+
 vi.mock('./concurrency-gate', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./concurrency-gate')>()
   return {
@@ -104,6 +118,7 @@ beforeEach(() => {
   mocks.loaderLoad.mockReset()
   mocks.sanitize.mockClear()
   mocks.gateFull.value = false
+  mocks.placeFree.value = true
 })
 
 describe('getItemImage', () => {
@@ -139,6 +154,33 @@ describe('getItemImage', () => {
     expect(res.getHeader('cache-control')).toBe('public, max-age=300')
     expect(res.getHeader('x-content-type-options')).toBe('nosniff')
     expect(res.body).toEqual(Buffer.from('<svg/>'))
+    expect(mocks.sanitize).toHaveBeenCalledWith({ bytes: Buffer.from('<svg/>'), ext: '.svg' }, expect.any(Function))
+  })
+
+  it('downloads the metadata document and the remote picture it names', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: 'https://meta.example/31.json' })
+    mocks.fetchMetadataText.mockResolvedValueOnce('{"image":"https://img.example/31.png"}')
+    mocks.loaderLoad.mockResolvedValueOnce(Buffer.from('png-bytes'))
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '31' })
+    expect(res.statusCode).toBe(200)
+    expect(res.getHeader('content-type')).toBe('image/png')
+    expect(mocks.fetchMetadataText).toHaveBeenCalledWith('https://meta.example/31.json')
+    expect(mocks.loaderLoad).toHaveBeenCalledWith({ uri: 'https://img.example/31.png', ext: '.png' })
+  })
+
+  it('answers 503 when the sanitizer fails to run an embedded picture', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    mocks.sanitize.mockRejectedValueOnce(new Error('worker failed to start'))
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '21' })
+    expect(res.statusCode).toBe(503)
+  })
+
+  it('answers 503 without sanitizing when no sanitizer place is free', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    mocks.placeFree.value = false
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '22' })
+    expect(res.statusCode).toBe(503)
+    expect(mocks.sanitize).not.toHaveBeenCalled()
   })
 
   it('answers 404 with no-store for a contract that is not an item contract', async () => {

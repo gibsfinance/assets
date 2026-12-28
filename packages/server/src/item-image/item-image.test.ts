@@ -5,6 +5,7 @@ import {
   createAnswerCache,
   createItemImageService,
   extensionOfAddress,
+  EMBEDDED_PICTURE_TTL_MS,
   extensionOfMediaType,
   type ItemImageDependencies,
   type ItemImageRequest,
@@ -44,7 +45,7 @@ const dependenciesWith = (overrides: Partial<ItemImageDependencies> = {}): ItemI
   readContract: contractWith({ supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721] }),
   fetchText: async () => '{"image":"https://img.example/7.png"}',
   loadRemote: async () => Buffer.from('png-bytes'),
-  sanitizeEmbedded: async (bytes) => bytes,
+  sanitizeEmbedded: async (bytes) => ({ status: 'sanitized', bytes }),
   now: () => 0,
   ...overrides,
 })
@@ -74,7 +75,10 @@ describe('createItemImageService', () => {
       supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721],
       tokenUri: ok(documentUri({ image: svg })),
     })
-    const sanitizeEmbedded = vi.fn(async () => Buffer.from('<svg clean="1"/>'))
+    const sanitizeEmbedded = vi.fn(async () => ({
+      status: 'sanitized' as const,
+      bytes: Buffer.from('<svg clean="1"/>'),
+    }))
     const fetchText = vi.fn(async () => null)
     const answer = createItemImageService(dependenciesWith({ readContract, sanitizeEmbedded, fetchText }))
     expect(await answer(REQUEST)).toEqual({
@@ -92,11 +96,54 @@ describe('createItemImageService', () => {
       supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721],
       tokenUri: ok(documentUri({ image: svg })),
     })
-    const sanitizeEmbedded = async () => {
-      throw new Error('refused')
-    }
+    const sanitizeEmbedded = async () => ({ status: 'refused' as const, message: 'refused' })
     const answer = createItemImageService(dependenciesWith({ readContract, sanitizeEmbedded }))
     expect(await answer(REQUEST)).toEqual({ kind: 'not-found', reason: 'refused-picture' })
+  })
+
+  it('treats a sanitizer cut-off like a refusal', async () => {
+    const svg = `data:image/svg+xml;base64,${Buffer.from('<slow/>').toString('base64')}`
+    const readContract = contractWith({
+      supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721],
+      tokenUri: ok(documentUri({ image: svg })),
+    })
+    const answer = createItemImageService(
+      dependenciesWith({ readContract, sanitizeEmbedded: async () => ({ status: 'cut-off' as const }) }),
+    )
+    expect(await answer(REQUEST)).toEqual({ kind: 'not-found', reason: 'refused-picture' })
+  })
+
+  it.each([
+    ['unavailable', { status: 'unavailable' as const, message: 'no worker' }],
+    ['expired-in-queue', { status: 'expired-in-queue' as const }],
+  ])('answers unavailable when the sanitizer is %s, and asks again next time', async (_label, attempt) => {
+    const svg = `data:image/svg+xml;base64,${Buffer.from('<busy/>').toString('base64')}`
+    const readContract = contractWith({
+      supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721],
+      tokenUri: ok(documentUri({ image: svg })),
+    })
+    const sanitizeEmbedded = vi.fn(async () => attempt)
+    const answer = createItemImageService(dependenciesWith({ readContract, sanitizeEmbedded }))
+    expect(await answer(REQUEST)).toEqual({ kind: 'unavailable' })
+    expect(await answer(REQUEST)).toEqual({ kind: 'unavailable' })
+    expect(sanitizeEmbedded).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a sanitized embedded picture for a short time, without sanitizing it again', async () => {
+    const svg = `data:image/svg+xml;base64,${Buffer.from('<svg/>').toString('base64')}`
+    const readContract = contractWith({
+      supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721],
+      tokenUri: ok(documentUri({ image: svg })),
+    })
+    let clock = 0
+    const sanitizeEmbedded = vi.fn(async (bytes: Buffer) => ({ status: 'sanitized' as const, bytes }))
+    const answer = createItemImageService(dependenciesWith({ readContract, sanitizeEmbedded, now: () => clock }))
+    const first = await answer(REQUEST)
+    clock = EMBEDDED_PICTURE_TTL_MS - 1
+    expect(await answer(REQUEST)).toEqual(first)
+    clock = EMBEDDED_PICTURE_TTL_MS
+    expect(await answer(REQUEST)).toEqual(first)
+    expect(sanitizeEmbedded).toHaveBeenCalledTimes(2)
   })
 
   it('refuses an embedded picture of a type the sanitizer does not take', async () => {
@@ -244,6 +291,5 @@ describe('extension and media type helpers', () => {
     expect(extensionOfMediaType('image/svg+xml')).toBe('.svg')
     expect(extensionOfMediaType('image/bmp')).toBeUndefined()
     expect(mediaTypeOfExtension('.webp')).toBe('image/webp')
-    expect(mediaTypeOfExtension('.tif')).toBeUndefined()
   })
 })

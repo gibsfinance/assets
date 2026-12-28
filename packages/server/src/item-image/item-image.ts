@@ -5,6 +5,7 @@
  * Answers that the contract or the picture gave are cached, so a repeat asks nothing of the chain.
  */
 import { REMOTE_IMAGE_SHED } from '../server/image/remote-image'
+import type { SanitizeAttempt } from '../server/image/sanitizer-pool'
 import { type ContractRead, type ContractReadOutcome } from './chain-reader'
 import { detectItemStandard, type ItemStandard } from './standards'
 import { resolveItemImageSource, substituteErc1155Id } from './item-metadata'
@@ -30,8 +31,8 @@ export interface ItemImageDependencies {
   fetchText: (uri: string) => Promise<string | null>
   /** Sanitized bytes of a remote picture (`sharedRemoteImages.load`). */
   loadRemote: (request: { uri: string; ext: string }) => Promise<Buffer | null | typeof REMOTE_IMAGE_SHED>
-  /** Sanitizes a picture embedded in the metadata. Throws when it refuses the picture. */
-  sanitizeEmbedded: (bytes: Buffer, ext: string) => Promise<Buffer>
+  /** Sanitizes a picture embedded in the metadata, through the shared sanitizer pool. Says how the attempt ended. */
+  sanitizeEmbedded: (bytes: Buffer, ext: string) => Promise<SanitizeAttempt>
   now?: () => number
 }
 
@@ -39,17 +40,22 @@ export interface ItemImageDependencies {
 export const STANDARD_TTL_MS = 60 * 60 * 1000
 /** How long a "not found" answer is kept. Short, because a token can be minted later. */
 export const NOT_FOUND_TTL_MS = 10 * 60 * 1000
+/** How long a picture embedded in metadata is kept after it was sanitized. Short, because the token can change. */
+export const EMBEDDED_PICTURE_TTL_MS = 60 * 1000
 /** Most cached answers held at once. The oldest goes first. */
 export const CACHE_MAX_ENTRIES = 10_000
 
-const MEDIA_TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
+const MEDIA_TYPE_BY_EXTENSION = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.avif': 'image/avif',
-}
+} as const
+
+/** The picture extensions the service serves. */
+export type PictureExtension = keyof typeof MEDIA_TYPE_BY_EXTENSION
 
 const EXTENSION_BY_MEDIA_TYPE: Readonly<Record<string, string>> = {
   'image/png': '.png',
@@ -61,17 +67,18 @@ const EXTENSION_BY_MEDIA_TYPE: Readonly<Record<string, string>> = {
 }
 
 /** The picture formats the sanitizer can read, by the extension a link names. */
-export const mediaTypeOfExtension = (extension: string): string | undefined => MEDIA_TYPE_BY_EXTENSION[extension]
+export const mediaTypeOfExtension = (extension: PictureExtension): string => MEDIA_TYPE_BY_EXTENSION[extension]
 
 /** The extension the sanitizer is given for a picture's media type, when it is a supported format. */
 export const extensionOfMediaType = (mediaType: string): string | undefined => EXTENSION_BY_MEDIA_TYPE[mediaType]
 
 /** The picture extension named by an address's path, or undefined. */
-export function extensionOfAddress(address: string): string | undefined {
+export function extensionOfAddress(address: string): PictureExtension | undefined {
   const match = /\.(png|jpe?g|gif|webp|svg|avif)(?=[?#]|$)/i.exec(address)
   if (!match) return undefined
   const extension = `.${match[1].toLowerCase()}`
-  return extension === '.jpeg' ? '.jpg' : extension
+  // The pattern admits only the supported extensions, so this names one of the keys above.
+  return (extension === '.jpeg' ? '.jpg' : extension) as PictureExtension
 }
 
 /** A small map that forgets its oldest entry once full, and an entry after its time. */
@@ -130,11 +137,14 @@ export function createItemImageService(
   const now = dependencies.now ?? (() => Date.now())
   const standards = createAnswerCache<ItemStandard | null>({ now })
   const notFound = createAnswerCache<string>({ now })
+  const embeddedPictures = createAnswerCache<ItemImageAnswer>({ now })
 
   const answer = async (request: ItemImageRequest): Promise<ItemImageAnswer> => {
     const key = `${request.chainId}:${request.address.toLowerCase()}:${request.tokenNumber}`
     const remembered = notFound.get(key)
     if (remembered !== undefined) return { kind: 'not-found', reason: remembered }
+    const picture = embeddedPictures.get(key)
+    if (picture !== undefined) return picture
     try {
       return await answerUncached(request, key)
     } catch (error) {
@@ -197,7 +207,7 @@ export function createItemImageService(
     const loaded = await dependencies.loadRemote({ uri: source.uri, ext: extension })
     if (loaded === REMOTE_IMAGE_SHED) return { kind: 'unavailable' }
     if (loaded === null) return rememberNotFound(key, 'refused-picture')
-    return { kind: 'image', mediaType: mediaTypeOfExtension(extension) ?? 'application/octet-stream', bytes: loaded }
+    return { kind: 'image', mediaType: mediaTypeOfExtension(extension), bytes: loaded }
   }
 
   const sanitizedEmbedded = async (
@@ -206,11 +216,14 @@ export function createItemImageService(
     mediaType: string,
     key: string,
   ): Promise<ItemImageAnswer> => {
-    try {
-      return { kind: 'image', mediaType, bytes: await dependencies.sanitizeEmbedded(bytes, extension) }
-    } catch {
-      return rememberNotFound(key, 'refused-picture')
+    const attempt = await dependencies.sanitizeEmbedded(bytes, extension)
+    if (attempt.status === 'sanitized') {
+      const picture: ItemImageAnswer = { kind: 'image', mediaType, bytes: attempt.bytes }
+      embeddedPictures.set(key, picture, EMBEDDED_PICTURE_TTL_MS)
+      return picture
     }
+    if (attempt.status === 'refused' || attempt.status === 'cut-off') return rememberNotFound(key, 'refused-picture')
+    return { kind: 'unavailable' }
   }
 
   const answerUncached = async (request: ItemImageRequest, key: string): Promise<ItemImageAnswer> => {

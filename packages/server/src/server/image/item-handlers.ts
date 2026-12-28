@@ -10,13 +10,13 @@ import { createConcurrencyGate, GATE_FULL } from './concurrency-gate'
 import { createRateLimiter } from './rate-limit'
 import { clientAddressOf } from './client-address'
 import { setImageSecurityHeaders } from './headers'
-import { sharedRemoteImages } from './remote-image'
+import { sharedRemoteImages, sharedSanitizer } from './remote-image'
+import { sanitizeWithPlace } from './sanitizer-pool'
 import { refuse } from './refusal'
 import { createChainReader, type ContractReader } from '../../item-image/chain-reader'
 import { createItemImageService, type ItemImageAnswer, type ItemImageRequest } from '../../item-image/item-image'
 import { fetchMetadataText } from '../../item-image/item-metadata'
 import { parseTokenNumber } from '../../item-image/token-number'
-import { sanitizeImage } from '../../sanitize'
 
 /** Time one chain call may take, per RPC address, in milliseconds. */
 export const ITEM_CHAIN_TIMEOUT_MS = 5000
@@ -62,17 +62,32 @@ async function readerFor(chainId: number): Promise<ContractReader | undefined> {
   return reader
 }
 
-/** The item image service, wired to the chain readers, the metadata reader and the picture loader. */
-const answerItem = createItemImageService({
-  readContract: async (chainId, read) => {
-    const reader = await readerFor(chainId)
-    if (!reader) return { ok: false, reason: 'unavailable' }
-    return reader(read)
-  },
-  fetchText: (uri) => fetchMetadataText(uri),
-  loadRemote: (request) => sharedRemoteImages.load(request),
-  sanitizeEmbedded: (bytes, ext) => sanitizeImage(bytes, ext),
-})
+/** The item image services, one per chain, built on first use from that chain's reader. Each keeps its caches. */
+const answerers = new Map<number, (request: ItemImageRequest) => Promise<ItemImageAnswer>>()
+
+/**
+ * The item image service for a chain. The reader is the chain's own, so the service needs no lookup of its own.
+ *
+ * @param chainId The chain id.
+ * @param reader The chain's reader.
+ * @returns The service that answers requests on that chain.
+ */
+function answererFor(chainId: number, reader: ContractReader): (request: ItemImageRequest) => Promise<ItemImageAnswer> {
+  const existing = answerers.get(chainId)
+  if (existing) return existing
+  const answer = createItemImageService({
+    readContract: (_chainId, read) => reader(read),
+    fetchText: (uri) => fetchMetadataText(uri),
+    loadRemote: (request) => sharedRemoteImages.load(request),
+    sanitizeEmbedded: (bytes, ext) =>
+      sanitizeWithPlace(sharedSanitizer, { bytes, ext }).catch(() => ({
+        status: 'unavailable' as const,
+        message: 'sanitizer failed',
+      })),
+  })
+  answerers.set(chainId, answer)
+  return answer
+}
 
 /** A request whose parts were checked. */
 type ParsedItemRequest = ItemImageRequest & { caller: string | null }
@@ -151,7 +166,8 @@ export const getItemImage: RequestHandler<{ chainId: string; address: string; to
     res.status(400).json({ error: 'invalid-item-address' })
     return
   }
-  if (!(await readerFor(parsed.chainId))) {
+  const reader = await readerFor(parsed.chainId)
+  if (!reader) {
     res.status(404).json({ error: 'unsupported-chain' })
     return
   }
@@ -160,7 +176,7 @@ export const getItemImage: RequestHandler<{ chainId: string; address: string; to
     refuse(res, refusal)
     return
   }
-  const answer = await gate.run(() => answerItem(parsed))
+  const answer = await gate.run(() => answererFor(parsed.chainId, reader)(parsed))
   if (answer === GATE_FULL) {
     refuse(res, { status: 503, retryAfterSeconds: 2, message: 'Item images are busy' })
     return
