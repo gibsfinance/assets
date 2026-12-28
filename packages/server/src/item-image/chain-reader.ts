@@ -53,8 +53,11 @@ export function createChainReader({
 }: ChainReaderOptions): ContractReader {
   const urls = chain.rpcUrls.default.http
   if (urls.length === 0) return async () => ({ ok: false, reason: 'unavailable' })
+  // ccipRead off: a contract that reverts with OffchainLookup (ERC-3668) names URLs, and viem would
+  // fetch them, which would bypass the private-address guard. The revert is then reported as a refusal.
   const client = createPublicClient({
     chain,
+    ccipRead: false,
     transport: fallback(urls.map((url) => http(url, { timeout: timeoutMs, retryCount: 0 }))),
   })
   return async (request) => {

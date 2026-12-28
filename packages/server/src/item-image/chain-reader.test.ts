@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ContractFunctionRevertedError, type Chain } from 'viem'
-import type { readContract } from 'viem/actions'
+import { ContractFunctionRevertedError, encodeErrorResult, type Chain } from 'viem'
+import { readContract } from 'viem/actions'
 import { createChainReader } from './chain-reader'
 
 const chainWith = (http: string[]): Chain =>
@@ -52,5 +52,55 @@ describe('createChainReader', () => {
   it('reports unavailable without any RPC address configured', async () => {
     const reader = createChainReader({ chain: chainWith([]), timeoutMs: 10, gasCap: 5n })
     expect(await reader(request)).toEqual({ ok: false, reason: 'unavailable' })
+  })
+})
+
+describe('createChainReader with an OffchainLookup revert (ERC-3668)', () => {
+  const offchainLookupAbi = [
+    {
+      type: 'error',
+      name: 'OffchainLookup',
+      inputs: [
+        { name: 'sender', type: 'address' },
+        { name: 'urls', type: 'string[]' },
+        { name: 'callData', type: 'bytes' },
+        { name: 'callbackFunction', type: 'bytes4' },
+        { name: 'extraData', type: 'bytes' },
+      ],
+    },
+  ] as const
+  const revertData = encodeErrorResult({
+    abi: offchainLookupAbi,
+    errorName: 'OffchainLookup',
+    args: [
+      '0x0000000000000000000000000000000000000001',
+      ['https://internal.example/ccip'],
+      '0x',
+      '0x00000000',
+      '0x',
+    ],
+  })
+
+  it('makes no request to the URLs the contract names, and reports the revert', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json({ jsonrpc: '2.0', id: 1, error: { code: 3, message: 'execution reverted', data: revertData } }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const reader = createChainReader({
+        chain: chainWith(['https://rpc.example/key']),
+        timeoutMs: 1000,
+        gasCap: 5n,
+        read: readContract,
+      })
+      const abi = [{ type: 'function', name: 'f', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] }] as const
+      const outcome = await reader({ ...request, abi, functionName: 'f' })
+      const urls = fetchMock.mock.calls.map((call) => call[0])
+      expect(urls).not.toContain('https://internal.example/ccip')
+      expect(urls.every((url) => url === 'https://rpc.example/key')).toBe(true)
+      expect(outcome).toEqual({ ok: false, reason: 'reverted' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
