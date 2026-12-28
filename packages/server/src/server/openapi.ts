@@ -812,6 +812,35 @@ export const openapi = {
         },
       },
     },
+    '/image/{chainId}/{address}/{tokenNumber}': {
+      get: {
+        tags: ['Image Endpoints'],
+        summary: 'Picture of one item of an ERC-721 or ERC-1155 contract',
+        description:
+          'Reads tokenURI (ERC-721) or uri (ERC-1155) on chain, follows the metadata to its picture, and sends the sanitized picture. Data addresses are decoded in place. The picture is kept for five minutes, not forever, because on-chain art can change. Answers that are not a picture (404) are kept for ten minutes. Rate limited per item and per caller.',
+        'x-example': '/image/eip155-1/0xC36442b4a4522E871399CD717aBDD847Ab11FE88/1',
+        parameters: [
+          CHAIN_ID_PARAM,
+          ADDRESS_PARAM,
+          {
+            name: 'tokenNumber',
+            in: 'path',
+            required: true,
+            description: 'Unsigned 256-bit decimal token number, no sign and no leading zeros.',
+            schema: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' },
+          },
+        ],
+        responses: {
+          '200': { description: 'The item picture, with its media type.' },
+          '400': { description: 'The address or token number is malformed.' },
+          '404': {
+            description: 'The contract is not an item contract, the token does not exist, or its picture was refused.',
+          },
+          '429': { description: 'Too many requests for this item or from this caller. Retry after 60 seconds.' },
+          '503': { description: 'The chain or the picture could not be read right now. Retry after the time given.' },
+        },
+      },
+    },
     '/image/{chainId}/{address}': {
       get: {
         tags: ['Image Endpoints'],
