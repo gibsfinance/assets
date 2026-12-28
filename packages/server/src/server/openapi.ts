@@ -333,6 +333,7 @@ export const openapi = {
     { name: 'Networks & Stats', description: 'Supported networks and per-chain token counts.' },
     { name: 'Submissions', description: 'Community list and image submissions.' },
     { name: 'Service', description: 'Health, this definition, and integration plumbing.' },
+    { name: 'Account', description: 'Wallet sign-in, the session, and the credit ledger.' },
   ],
   paths: {
     '/health': {
@@ -697,6 +698,81 @@ export const openapi = {
             content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
           },
           '401': REFRESH_UNAUTHORIZED_RESPONSE,
+        },
+      },
+    },
+    '/account/nonce': {
+      get: {
+        tags: ['Account'],
+        summary: 'Sign-in nonce',
+        description:
+          'Issues a one-time nonce for a Sign-In with Ethereum message (EIP-4361). The message must name the returned domain and chain, and must be signed before the nonce expires (five minutes). The nonce works once.',
+        'x-example': '/account/nonce',
+        responses: {
+          '200': { description: 'The nonce, its expiry time, and the domain and chain id the message must name.' },
+        },
+      },
+    },
+    '/account/sign-in': {
+      post: {
+        tags: ['Account'],
+        summary: 'Sign in with a wallet',
+        description:
+          'Checks a signed message and sets an HttpOnly, Secure, SameSite=Lax session cookie. The account is created on first sign-in. A refused message is 401 and says nothing about why.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['message', 'signature'],
+                properties: { message: { type: 'string' }, signature: { type: 'string' } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Signed in. The session cookie is set.' },
+          '400': { description: 'The message or the signature is missing.' },
+          '401': {
+            description:
+              'The message was refused: replayed, expired, for another host or chain, or not signed by its address.',
+          },
+        },
+      },
+    },
+    '/account/session': {
+      get: {
+        tags: ['Account'],
+        summary: 'Current session',
+        description: 'The wallet address of the signed-in session, from the session cookie.',
+        'x-example': '/account/session',
+        responses: {
+          '200': { description: 'The signed-in wallet address.' },
+          '401': { description: 'No valid session.' },
+        },
+      },
+    },
+    '/account/sign-out': {
+      post: {
+        tags: ['Account'],
+        summary: 'Sign out',
+        description: 'Deletes the session and clears the session cookie.',
+        responses: {
+          '200': { description: 'Signed out. The cookie is cleared.' },
+        },
+      },
+    },
+    '/account/ledger': {
+      get: {
+        tags: ['Account'],
+        summary: 'Credit ledger',
+        'x-example': '/account/ledger',
+        description:
+          "The signed-in account's credit balance (micro-dollars) and its ledger rows, newest first. Rows are only ever added.",
+        responses: {
+          '200': { description: 'The balance and the ledger rows.' },
+          '401': { description: 'No valid session.' },
         },
       },
     },
