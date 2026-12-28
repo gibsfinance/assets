@@ -16,6 +16,17 @@ export const ERC165_ABI = [
 ] as const
 
 /** EIP-721 metadata `tokenURI(uint256) returns (string)`. */
+/** EIP-721 `ownerOf(uint256) returns (address)`. An ERC-20 has no such function, so it reverts. */
+export const OWNER_OF_ABI = [
+  {
+    type: 'function',
+    name: 'ownerOf',
+    stateMutability: 'view',
+    inputs: [{ name: 'tokenId', type: 'uint256' }],
+    outputs: [{ name: '', type: 'address' }],
+  },
+] as const
+
 export const ERC721_TOKEN_URI_ABI = [
   {
     type: 'function',

@@ -10,7 +10,7 @@ import type { SanitizeAttempt } from '../server/image/sanitizer-pool'
 import { type ContractRead, type ContractReadOutcome } from './chain-reader'
 import { detectItemStandard, type ItemStandard } from './standards'
 import { resolveItemImageSource, substituteErc1155Id, TransientFailure } from './item-metadata'
-import { CONTRACT_URI_ABI, DECIMALS_ABI, ERC1155_URI_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI } from './abi'
+import { CONTRACT_URI_ABI, DECIMALS_ABI, ERC1155_URI_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI, OWNER_OF_ABI } from './abi'
 
 /**
  * One item image request, already validated. A null token number asks for the collection's picture
@@ -203,6 +203,22 @@ export function createItemImageService(
       hasDecimals: async () => {
         const value = await readOrThrow(chainId, { address, abi: DECIMALS_ABI, functionName: 'decimals', args: [] })
         return value !== undefined
+      },
+      hasTokenOneBehaviour: async () => {
+        const owner = await readOrThrow(chainId, {
+          address,
+          abi: OWNER_OF_ABI,
+          functionName: 'ownerOf',
+          args: [1n],
+        })
+        if (owner !== undefined) return true
+        const uri = await readOrThrow(chainId, {
+          address,
+          abi: ERC721_TOKEN_URI_ABI,
+          functionName: 'tokenURI',
+          args: [1n],
+        })
+        return uri !== undefined
       },
     })
     standards.set(key, detected, STANDARD_TTL_MS)
