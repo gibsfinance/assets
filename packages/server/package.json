@@ -25,6 +25,7 @@
     "start:billing": "node --import ./src/bin/register-hooks.ts ./src/bin/billing.ts",
     "start:images": "node --import ./src/bin/register-hooks.ts ./src/bin/images.ts",
     "start:ipfs": "node --import ./src/bin/register-hooks.ts ./src/bin/ipfs.ts",
+    "start:item-store": "node --import ./src/bin/register-hooks.ts ./src/bin/item-store.ts",
     "etherscan": "tsx src/bin/etherscan",
     "start:etherscan": "node --import ./src/bin/register-hooks.ts ./src/bin/etherscan.ts",
     "collect:dev": "tsx --watch src/bin/collect",

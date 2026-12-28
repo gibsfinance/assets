@@ -927,6 +927,36 @@ export const creditLedger = pgTable(
 )
 
 /**
+ * A stored item picture: the sanitized bytes of one token's picture, kept in the image store under `sha256`.
+ * `token_number` is the decimal text of the token number, so every uint256 fits. `reason` is `hot` (requested
+ * often; the least recently requested go first when hot storage is full) or `pinned` (the contract is pinned;
+ * never evicted). `contract` is lowercase.
+ */
+export const itemImage = pgTable(
+  'item_image',
+  {
+    chainId: integer('chain_id').notNull(),
+    contract: text().notNull(),
+    tokenNumber: text('token_number').notNull(),
+    sha256: text().notNull(),
+    byteSize: bigint('byte_size', { mode: 'number' }).notNull(),
+    contentType: text('content_type').notNull(),
+    storedAt: timestamp('stored_at', { precision: 3, withTimezone: true, mode: 'date' })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+    lastRequestedAt: timestamp('last_requested_at', { precision: 3, withTimezone: true, mode: 'date' })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+    reason: text().$type<'hot' | 'pinned'>().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.chainId, table.contract, table.tokenNumber] }),
+    index('item_image_sha256_index').on(table.sha256),
+    index('item_image_eviction_index').on(table.reason, table.lastRequestedAt),
+  ],
+)
+
+/**
  * One paid authorisation, from verification until its credit is written. `status` moves from `pending`
  * (recorded before settlement, not known to have settled) to `settled` (the transaction hash is stored) to
  * `credited` (the ledger row is written in the same transaction). `expired` marks an authorisation the chain
@@ -966,4 +996,23 @@ export const usageDaily = pgTable(
     amountChargedMicroDollars: bigint('amount_charged_micro_dollars', { mode: 'number' }).default(0).notNull(),
   },
   (table) => [primaryKey({ columns: [table.walletAddress, table.day] })],
+)
+
+/**
+ * A contract whose items are stored on their first request and never evicted. `owner_id` is empty until billing
+ * has accounts to name; it has no foreign key yet.
+ */
+export const itemPinnedContract = pgTable(
+  'item_pinned_contract',
+  {
+    chainId: integer('chain_id').notNull(),
+    contract: text().notNull(),
+    pinnedAt: timestamp('pinned_at', { precision: 3, withTimezone: true, mode: 'date' })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+    ownerId: text('owner_id'),
+    note: text(),
+  },
+  (table) => [primaryKey({ columns: [table.chainId, table.contract] })],
+)
 )

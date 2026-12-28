@@ -1,0 +1,297 @@
+import type { NextFunction, Request, Response } from 'express'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { getItemImage } from './item-handlers'
+
+// A PNG signature followed by filler, so the format is read from the bytes.
+const PNG_BYTES = Buffer.from('89504e470d0a1a0a6e6f', 'hex')
+
+const mocks = vi.hoisted(() => ({
+  read: vi.fn(),
+  loaderLoad: vi.fn(),
+  sanitize: vi.fn(async (request: { bytes: Buffer }) => ({ status: 'sanitized', bytes: request.bytes })),
+  gateFull: { value: false },
+  placeFree: { value: true },
+  fetchMetadataText: vi.fn(),
+  shed: Symbol('remote-image-shed'),
+}))
+
+vi.mock('../../chains', () => ({
+  default: () => ({ mainnet: { id: 1, name: 'mainnet', rpcUrls: { default: { http: ['https://rpc.example/key'] } } } }),
+}))
+vi.mock('../../item-image/chain-reader', () => ({ createChainReader: () => mocks.read }))
+const loaderOptionsSeen = vi.hoisted(() => [] as unknown[])
+
+vi.mock('./remote-image', () => ({
+  REMOTE_IMAGE_SHED: mocks.shed,
+  REMOTE_IMAGE_MAX_BYTES: 512 * 1024,
+  createRemoteImageLoader: (options: unknown) => {
+    loaderOptionsSeen.push(options)
+    return { load: mocks.loaderLoad }
+  },
+  sharedSanitizer: {
+    reserve: () => (mocks.placeFree.value ? { release: () => undefined } : null),
+    run: mocks.sanitize,
+  },
+}))
+vi.mock('../../item-image/item-metadata', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../item-image/item-metadata')>()),
+  fetchMetadataText: mocks.fetchMetadataText,
+}))
+
+vi.mock('./concurrency-gate', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./concurrency-gate')>()
+  return {
+    ...actual,
+    createConcurrencyGate: () => ({
+      run: async <Result>(task: () => Promise<Result>) => (mocks.gateFull.value ? actual.GATE_FULL : task()),
+      active: 0,
+      waiting: 0,
+    }),
+  }
+})
+
+const storeMocks = vi.hoisted(() => ({ serveStored: vi.fn(), offer: vi.fn() }))
+vi.mock('../../item-image/item-store', () => ({ itemStore: () => storeMocks }))
+
+const ADDRESS = '0x0000000000000000000000000000000000000abc'
+/** Its standard is detected once per process, so a test that wants "no standard" uses its own address. */
+const OTHER_ADDRESS = '0x0000000000000000000000000000000000000def'
+const PRIVATE_CALLER = '10.0.0.7'
+const PUBLIC_CALLER = '203.0.113.9'
+
+/** A read that answers the ERC-165 probes and the token read as the test sets them. */
+const contractAnswers = ({ standard, tokenUri }: { standard: 'erc721' | 'erc1155' | null; tokenUri: unknown }) =>
+  mocks.read.mockImplementation(async (read: { functionName: string; args: unknown[] }) => {
+    if (read.functionName === 'supportsInterface') {
+      const id = read.args[0]
+      return {
+        ok: true,
+        value:
+          id === '0x01ffc9a7' || (standard !== null && id === (standard === 'erc721' ? '0x80ac58cd' : '0xd9b67a26')),
+      }
+    }
+    return { ok: true, value: tokenUri }
+  })
+
+const svgDocument = `data:application/json;base64,${Buffer.from(JSON.stringify({ image_data: '<svg/>' })).toString('base64')}`
+
+/** A response that records what the handler sent. */
+const fakeResponse = () => {
+  const headers = new Map<string, string>()
+  const response = {
+    statusCode: 200,
+    body: undefined as unknown,
+    headers,
+    setHeader(name: string, value: string | number | readonly string[]) {
+      headers.set(name.toLowerCase(), String(value))
+      return response
+    },
+    set(name: string, value: string | number | readonly string[]) {
+      return response.setHeader(name, value)
+    },
+    getHeader(name: string) {
+      return headers.get(name.toLowerCase())
+    },
+    status(code: number) {
+      response.statusCode = code
+      return response
+    },
+    type(value: string) {
+      headers.set('content-type', value)
+      return response
+    },
+    json(value: unknown) {
+      response.body = value
+      return response
+    },
+    send(value: unknown) {
+      response.body = value
+      return response
+    },
+  }
+  return response
+}
+
+type ItemParams = { chainId: string; address: string; tokenNumber?: string }
+
+const request = (params: ItemParams, remoteAddress = PUBLIC_CALLER) =>
+  ({ params, headers: {}, ip: remoteAddress }) as unknown as Request<ItemParams>
+
+/** Run the handler for one request and return what it sent. */
+const run = async (params: { chainId: string; address: string; tokenNumber?: string }, remoteAddress?: string) => {
+  const res = fakeResponse()
+  const next = vi.fn() as unknown as NextFunction
+  await getItemImage(request(params, remoteAddress), res as unknown as Response, next)
+  return { res, next }
+}
+
+beforeEach(() => {
+  mocks.read.mockReset()
+  mocks.loaderLoad.mockReset()
+  mocks.sanitize.mockClear()
+  mocks.gateFull.value = false
+  mocks.placeFree.value = true
+  storeMocks.serveStored.mockReset().mockResolvedValue(null)
+  storeMocks.offer.mockReset().mockResolvedValue(undefined)
+})
+
+describe('getItemImage', () => {
+  it('passes on an address whose chain segment is not a chain id', async () => {
+    const { res, next } = await run({ chainId: 'default', address: ADDRESS, tokenNumber: '1' })
+    expect(next).toHaveBeenCalledOnce()
+    expect(res.body).toBeUndefined()
+  })
+
+  it('refuses a malformed address before any chain call', async () => {
+    const { res } = await run({ chainId: '1', address: '0x12', tokenNumber: '1' })
+    expect(res.statusCode).toBe(400)
+    expect(mocks.read).not.toHaveBeenCalled()
+  })
+
+  it('refuses a token number that is not an unsigned 256-bit decimal', async () => {
+    const { res } = await run({ chainId: '1', address: ADDRESS, tokenNumber: '01' })
+    expect(res.statusCode).toBe(400)
+    expect(mocks.read).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 for a chain that is not configured', async () => {
+    const { res } = await run({ chainId: '999', address: ADDRESS, tokenNumber: '1' })
+    expect(res.statusCode).toBe(404)
+    expect(res.body).toEqual({ error: 'unsupported-chain' })
+  })
+
+  it('sends a picture embedded in the token address, with its type and short lifetime', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '11' })
+    expect(res.statusCode).toBe(200)
+    expect(res.getHeader('content-type')).toBe('image/svg+xml')
+    expect(res.getHeader('cache-control')).toBe('public, max-age=300')
+    expect(res.getHeader('x-content-type-options')).toBe('nosniff')
+    expect(res.body).toEqual(Buffer.from('<svg/>'))
+    expect(mocks.sanitize).toHaveBeenCalledWith({ bytes: Buffer.from('<svg/>'), ext: '.svg' }, expect.any(Function))
+  })
+
+  it('downloads the metadata document and the remote picture it names', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: 'https://meta.example/31.json' })
+    mocks.fetchMetadataText.mockResolvedValueOnce('{"image":"https://img.example/31.png"}')
+    mocks.loaderLoad.mockResolvedValueOnce(PNG_BYTES)
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '31' })
+    expect(res.statusCode).toBe(200)
+    expect(res.getHeader('content-type')).toBe('image/png')
+    expect(mocks.fetchMetadataText).toHaveBeenCalledWith('https://meta.example/31.json')
+    expect(mocks.loaderLoad).toHaveBeenCalledWith({ uri: 'https://img.example/31.png', ext: '' })
+  })
+
+  it('answers 503 when the sanitizer fails to run an embedded picture', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    mocks.sanitize.mockRejectedValueOnce(new Error('worker failed to start'))
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '21' })
+    expect(res.statusCode).toBe(503)
+  })
+
+  it('answers 503 without sanitizing when no sanitizer place is free', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    mocks.placeFree.value = false
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '22' })
+    expect(res.statusCode).toBe(503)
+    expect(mocks.sanitize).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 with no-store for a contract that is not an item contract', async () => {
+    contractAnswers({ standard: null, tokenUri: undefined })
+    const { res } = await run({ chainId: '1', address: OTHER_ADDRESS, tokenNumber: '12' })
+    expect(res.statusCode).toBe(404)
+    expect(res.getHeader('cache-control')).toBe('no-store')
+    expect(res.body).toEqual({ error: 'not-found', reason: 'not-an-item-contract' })
+  })
+
+  it('answers 503 with a retry time when the chain cannot be reached', async () => {
+    mocks.read.mockResolvedValue({ ok: false, reason: 'unavailable' })
+    const { res } = await run({ chainId: '1', address: ADDRESS, tokenNumber: '13' })
+    expect(res.statusCode).toBe(503)
+    expect(res.getHeader('retry-after')).toBe('2')
+  })
+
+  it('answers 503 when the item gate is full', async () => {
+    mocks.gateFull.value = true
+    const { res } = await run({ chainId: '1', address: ADDRESS, tokenNumber: '14' })
+    expect(res.statusCode).toBe(503)
+    expect(mocks.read).not.toHaveBeenCalled()
+  })
+
+  it('refuses an item after its per-item budget with 429 and a minute to wait', async () => {
+    mocks.read.mockResolvedValue({ ok: false, reason: 'reverted' })
+    for (let count = 0; count < 30; count += 1) {
+      await run({ chainId: '1', address: ADDRESS, tokenNumber: '15' }, PRIVATE_CALLER)
+    }
+    const { res } = await run({ chainId: '1', address: ADDRESS, tokenNumber: '15' }, PRIVATE_CALLER)
+    expect(res.statusCode).toBe(429)
+    expect(res.getHeader('retry-after')).toBe('60')
+  })
+
+  it('refuses a public caller after its budget, across items', async () => {
+    mocks.read.mockResolvedValue({ ok: false, reason: 'reverted' })
+    for (let count = 0; count < 120; count += 1) {
+      await run({ chainId: '1', address: ADDRESS, tokenNumber: String(2000 + count) }, '198.51.100.4')
+    }
+    const { res } = await run({ chainId: '1', address: ADDRESS, tokenNumber: '2200' }, '198.51.100.4')
+    expect(res.statusCode).toBe(429)
+  })
+})
+
+describe('getItemImage collection picture', () => {
+  it('sends attribution headers that name the contract and an unknown licence', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS })
+    expect(res.statusCode).toBe(200)
+    expect(res.getHeader('x-license')).toBeDefined()
+    expect(res.getHeader('x-source-uri')).toContain(ADDRESS)
+  })
+})
+
+describe('item picture loader caps', () => {
+  it('gives rasters 8 MB and vectors the shared 512 KB', () => {
+    expect(loaderOptionsSeen).toContainEqual(
+      expect.objectContaining({ maxBytes: 8 * 1024 * 1024, vectorMaxBytes: 512 * 1024 }),
+    )
+  })
+})
+
+describe('getItemImage with stored pictures', () => {
+  it('sends a stored picture without asking the chain or the metadata', async () => {
+    storeMocks.serveStored.mockResolvedValueOnce({ mediaType: 'image/png', bytes: PNG_BYTES })
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '5' })
+    expect(res.statusCode).toBe(200)
+    expect(res.getHeader('content-type')).toBe('image/png')
+    expect(res.getHeader('cache-control')).toBe('public, max-age=300')
+    expect(res.body).toEqual(PNG_BYTES)
+    expect(mocks.read).not.toHaveBeenCalled()
+    expect(storeMocks.offer).not.toHaveBeenCalled()
+  })
+
+  it('offers a proxied picture to the store, and sends it', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '12' })
+    expect(res.statusCode).toBe(200)
+    expect(storeMocks.offer).toHaveBeenCalledWith(expect.objectContaining({ chainId: 1, tokenNumber: 12n }), {
+      kind: 'image',
+      mediaType: 'image/svg+xml',
+      bytes: Buffer.from('<svg/>'),
+    })
+  })
+
+  it('never stores or looks up a collection picture, which has no token number', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS })
+    expect(res.statusCode).toBe(200)
+    expect(storeMocks.serveStored).not.toHaveBeenCalled()
+    expect(storeMocks.offer).not.toHaveBeenCalled()
+  })
+
+  it('does not offer an answer that is not a picture', async () => {
+    contractAnswers({ standard: null, tokenUri: undefined })
+    const { res } = await run({ chainId: 'eip155-1', address: OTHER_ADDRESS, tokenNumber: '1' })
+    expect(res.statusCode).toBe(404)
+    expect(storeMocks.offer).not.toHaveBeenCalled()
+  })
+})

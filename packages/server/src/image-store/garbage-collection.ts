@@ -6,9 +6,10 @@
  * is later deleted or re-pointed (a re-collected image whose bytes changed, a purged
  * placeholder) leaves a file behind. Nothing else removes it.
  *
- * A file is kept when a row names it in either `image` or `ipfs_published`. The second keeps the
+ * A file is kept when a row names it in `image`, `ipfs_published` or `item_image`. The second keeps the
  * bytes of every IPFS snapshot this server has pinned, including ones since unpinned, so
- * `/ipfs/:cid` can still serve them.
+ * `/ipfs/:cid` can still serve them. The third keeps the stored picture of every item, so a live item
+ * is never collected.
  */
 import { and, asc, gt, isNotNull, sql as dsql } from 'drizzle-orm'
 import { getDrizzle, type DrizzleDB } from '../db/drizzle'
@@ -73,7 +74,8 @@ async function readDigestPages(readPage: (cursor: string) => Promise<string[]>):
 /**
  * Reads every digest a row names into a set. Two tables name digests: `image` (the bytes a served
  * image is) and `ipfs_published` (the bytes of each IPFS snapshot, which `/ipfs/:cid` serves from
- * this store). The set is the only thing held in memory: about a hundred bytes per distinct digest.
+ * this store), and `item_image` (the stored picture of an item). The set is the only thing held in memory:
+ * about a hundred bytes per distinct digest.
  */
 async function readReferencedDigests(
   database: NonNullable<GarbageCollectionOptions['database']>,
@@ -96,7 +98,16 @@ async function readReferencedDigests(
       .limit(REFERENCED_PAGE_SIZE)
     return rows.map((row) => row.sha256)
   })
-  return new Set([...imageDigests, ...publishedDigests])
+  const itemDigests = await readDigestPages(async (cursor) => {
+    const rows = await database
+      .selectDistinct({ sha256: s.itemImage.sha256 })
+      .from(s.itemImage)
+      .where(gt(s.itemImage.sha256, cursor))
+      .orderBy(asc(s.itemImage.sha256))
+      .limit(REFERENCED_PAGE_SIZE)
+    return rows.map((row) => row.sha256)
+  })
+  return new Set([...imageDigests, ...publishedDigests, ...itemDigests])
 }
 
 /**
@@ -115,7 +126,11 @@ async function isReferencedNow(
   const { rows: publishedRows } = await database.execute<{ found: number }>(
     dsql`SELECT 1 AS found FROM ${s.ipfsPublished} WHERE ${s.ipfsPublished.sha256} = ${sha256} LIMIT 1`,
   )
-  return publishedRows.length > 0
+  if (publishedRows.length > 0) return true
+  const { rows: itemRows } = await database.execute<{ found: number }>(
+    dsql`SELECT 1 AS found FROM ${s.itemImage} WHERE ${s.itemImage.sha256} = ${sha256} LIMIT 1`,
+  )
+  return itemRows.length > 0
 }
 
 /**

@@ -157,6 +157,17 @@ const billing = readBillingSettings(process.env)
  */
 const clientAddressHeader = process.env.CLIENT_ADDRESS_HEADER?.trim().toLowerCase() || undefined
 
+/**
+ * Item picture storage (`item-image/item-store.ts`). An item's picture is stored once its item was asked for more
+ * than `itemHotRequestThreshold` times within `itemHotWindowMinutes`. Hot storage keeps `itemHotMaxItems` pictures
+ * and evicts the least recently requested. A pinned contract's pictures are stored on first request and never
+ * evicted, up to `itemPinnedMaxItems`.
+ */
+const itemHotRequestThreshold = readLimit(process.env.ITEM_HOT_REQUEST_THRESHOLD, 10)
+const itemHotWindowMinutes = readLimit(process.env.ITEM_HOT_WINDOW_MINUTES, 60)
+const itemHotMaxItems = readLimit(process.env.ITEM_HOT_MAX_ITEMS, 10_000)
+const itemPinnedMaxItems = readLimit(process.env.ITEM_PINNED_MAX_ITEMS, 1_000_000)
+
 Error.stackTraceLimit = Infinity
 
 export default {
@@ -176,4 +187,8 @@ export default {
   docsHostnames,
   clientAddressHeader,
   billing,
+  itemHotRequestThreshold,
+  itemHotWindowMinutes,
+  itemHotMaxItems,
+  itemPinnedMaxItems,
 }
