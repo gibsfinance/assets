@@ -26,7 +26,9 @@ const pins: Pin[] = [
   },
 ]
 
-const ready = (overrides: Partial<Extract<PinnedContractsProps, { status: 'ready' }>> = {}): PinnedContractsProps => ({
+type ReadyProps = Extract<PinnedContractsProps, { status: 'ready' }>
+
+const ready = (overrides: Partial<ReadyProps> = {}): ReadyProps => ({
   status: 'ready',
   pins,
   removingKey: null,

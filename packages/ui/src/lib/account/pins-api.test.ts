@@ -6,7 +6,7 @@ const ADDRESS = '0x7e6E0F1d8C54D2F9a6c8B0E5f2d1C3A4B5e6F708'
 
 /** A fetch that answers every call with the given status and body. */
 const answer = (status: number, body: unknown = {}) =>
-  vi.fn(() =>
+  vi.fn((_input: RequestInfo | URL, _init?: RequestInit) =>
     Promise.resolve(
       new Response(status === 204 ? null : JSON.stringify(body), {
         status,
