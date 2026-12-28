@@ -2,6 +2,9 @@ import type { NextFunction, Request, Response } from 'express'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getItemImage } from './item-handlers'
 
+// A PNG signature followed by filler, so the format is read from the bytes.
+const PNG_BYTES = Buffer.from('89504e470d0a1a0a6e6f', 'hex')
+
 const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   loaderLoad: vi.fn(),
@@ -160,12 +163,12 @@ describe('getItemImage', () => {
   it('downloads the metadata document and the remote picture it names', async () => {
     contractAnswers({ standard: 'erc721', tokenUri: 'https://meta.example/31.json' })
     mocks.fetchMetadataText.mockResolvedValueOnce('{"image":"https://img.example/31.png"}')
-    mocks.loaderLoad.mockResolvedValueOnce(Buffer.from('png-bytes'))
+    mocks.loaderLoad.mockResolvedValueOnce(PNG_BYTES)
     const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '31' })
     expect(res.statusCode).toBe(200)
     expect(res.getHeader('content-type')).toBe('image/png')
     expect(mocks.fetchMetadataText).toHaveBeenCalledWith('https://meta.example/31.json')
-    expect(mocks.loaderLoad).toHaveBeenCalledWith({ uri: 'https://img.example/31.png', ext: '.png' })
+    expect(mocks.loaderLoad).toHaveBeenCalledWith({ uri: 'https://img.example/31.png', ext: '' })
   })
 
   it('answers 503 when the sanitizer fails to run an embedded picture', async () => {

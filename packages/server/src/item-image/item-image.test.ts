@@ -4,15 +4,15 @@ import type { ContractRead, ContractReadOutcome } from './chain-reader'
 import {
   createAnswerCache,
   createItemImageService,
-  extensionOfAddress,
   EMBEDDED_PICTURE_TTL_MS,
-  extensionOfMediaType,
   type ItemImageDependencies,
   type ItemImageRequest,
-  mediaTypeOfExtension,
   NOT_FOUND_TTL_MS,
 } from './item-image'
 import { INTERFACE_IDS } from './standards'
+
+// A PNG signature followed by filler, so the format is read from the bytes.
+const PNG_BYTES = Buffer.from('89504e470d0a1a0a6e6f', 'hex')
 
 const ok = (value: unknown): ContractReadOutcome => ({ ok: true, value })
 const reverted: ContractReadOutcome = { ok: false, reason: 'reverted' }
@@ -44,7 +44,7 @@ const documentUri = (document: unknown) =>
 const dependenciesWith = (overrides: Partial<ItemImageDependencies> = {}): ItemImageDependencies => ({
   readContract: contractWith({ supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721] }),
   fetchText: async () => '{"image":"https://img.example/7.png"}',
-  loadRemote: async () => Buffer.from('png-bytes'),
+  loadRemote: async () => PNG_BYTES,
   sanitizeEmbedded: async (bytes) => ({ status: 'sanitized', bytes }),
   now: () => 0,
   ...overrides,
@@ -52,10 +52,10 @@ const dependenciesWith = (overrides: Partial<ItemImageDependencies> = {}): ItemI
 
 describe('createItemImageService', () => {
   it('serves a remote picture of an ERC-721 token, with its media type', async () => {
-    const loadRemote = vi.fn(async () => Buffer.from('png-bytes'))
+    const loadRemote = vi.fn(async () => PNG_BYTES)
     const answer = createItemImageService(dependenciesWith({ loadRemote }))
-    expect(await answer(REQUEST)).toEqual({ kind: 'image', mediaType: 'image/png', bytes: Buffer.from('png-bytes') })
-    expect(loadRemote).toHaveBeenCalledWith({ uri: 'https://img.example/7.png', ext: '.png' })
+    expect(await answer(REQUEST)).toEqual({ kind: 'image', mediaType: 'image/png', bytes: PNG_BYTES })
+    expect(loadRemote).toHaveBeenCalledWith({ uri: 'https://img.example/7.png', ext: '' })
   })
 
   it('substitutes the id into an ERC-1155 URI before reading it', async () => {
@@ -91,7 +91,7 @@ describe('createItemImageService', () => {
   })
 
   it('refuses an embedded picture the sanitizer rejects, and remembers it', async () => {
-    const svg = `data:image/svg+xml;base64,${Buffer.from('<bad/>').toString('base64')}`
+    const svg = `data:image/svg+xml;base64,${Buffer.from('<svg bad/>').toString('base64')}`
     const readContract = contractWith({
       supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721],
       tokenUri: ok(documentUri({ image: svg })),
@@ -102,7 +102,7 @@ describe('createItemImageService', () => {
   })
 
   it('treats a sanitizer cut-off like a refusal', async () => {
-    const svg = `data:image/svg+xml;base64,${Buffer.from('<slow/>').toString('base64')}`
+    const svg = `data:image/svg+xml;base64,${Buffer.from('<svg slow/>').toString('base64')}`
     const readContract = contractWith({
       supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721],
       tokenUri: ok(documentUri({ image: svg })),
@@ -117,7 +117,7 @@ describe('createItemImageService', () => {
     ['unavailable', { status: 'unavailable' as const, message: 'no worker' }],
     ['expired-in-queue', { status: 'expired-in-queue' as const }],
   ])('answers unavailable when the sanitizer is %s, and asks again next time', async (_label, attempt) => {
-    const svg = `data:image/svg+xml;base64,${Buffer.from('<busy/>').toString('base64')}`
+    const svg = `data:image/svg+xml;base64,${Buffer.from('<svg busy/>').toString('base64')}`
     const readContract = contractWith({
       supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721],
       tokenUri: ok(documentUri({ image: svg })),
@@ -158,9 +158,10 @@ describe('createItemImageService', () => {
     })
   })
 
-  it('refuses a remote picture whose address names no supported type', async () => {
+  it('refuses a remote picture whose bytes name no supported type', async () => {
     const fetchText = async () => '{"image":"https://img.example/7"}'
-    expect(await createItemImageService(dependenciesWith({ fetchText }))(REQUEST)).toEqual({
+    const loadRemote = async () => Buffer.from('BM\x00\x00')
+    expect(await createItemImageService(dependenciesWith({ fetchText, loadRemote }))(REQUEST)).toEqual({
       kind: 'not-found',
       reason: 'unsupported-picture-type',
     })
@@ -277,19 +278,5 @@ describe('createAnswerCache', () => {
     cache.set('c', 4, 100)
     expect(cache.get('b')).toBeUndefined()
     expect(cache.get('a')).toBe(3)
-  })
-})
-
-describe('extension and media type helpers', () => {
-  it('reads the picture extension of an address, lowercased, with jpeg as jpg', () => {
-    expect(extensionOfAddress('https://x/A.PNG?v=1')).toBe('.png')
-    expect(extensionOfAddress('https://x/a.jpeg#frag')).toBe('.jpg')
-    expect(extensionOfAddress('ipfs://bafy')).toBeUndefined()
-  })
-
-  it('maps media types and extensions both ways for the formats the sanitizer takes', () => {
-    expect(extensionOfMediaType('image/svg+xml')).toBe('.svg')
-    expect(extensionOfMediaType('image/bmp')).toBeUndefined()
-    expect(mediaTypeOfExtension('.webp')).toBe('image/webp')
   })
 })

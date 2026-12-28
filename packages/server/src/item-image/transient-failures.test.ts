@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { createItemImageService, type ItemContractReader } from './item-image'
 import { fetchMetadataText } from './item-metadata'
 
+// A PNG signature followed by filler, so the format is read from the bytes.
+const PNG_BYTES = Buffer.from('89504e470d0a1a0a6e6f', 'hex')
+
 const ADDRESS = '0x0000000000000000000000000000000000000001' as const
 const REQUEST = { chainId: 1, address: ADDRESS, tokenNumber: 7n }
 const ERC721_INTERFACE = '0x80ac58cd'
@@ -31,13 +34,13 @@ describe('transient failures are not remembered', () => {
             return new Response(pictureMetadata)
           },
         }),
-      loadRemote: async () => Buffer.from('png-bytes'),
+      loadRemote: async () => PNG_BYTES,
       sanitizeEmbedded: async () => ({ status: 'unavailable', message: 'unused' }),
       now: () => 0,
     })
 
     expect(await service(REQUEST)).toEqual({ kind: 'unavailable' })
-    expect(await service(REQUEST)).toEqual({ kind: 'image', mediaType: 'image/png', bytes: Buffer.from('png-bytes') })
+    expect(await service(REQUEST)).toEqual({ kind: 'image', mediaType: 'image/png', bytes: PNG_BYTES })
     expect(metadataCalls).toBe(2)
   })
 
@@ -52,7 +55,7 @@ describe('transient failures are not remembered', () => {
             return metadataCalls === 1 ? new Response('busy', { status: 429 }) : new Response(pictureMetadata)
           },
         }),
-      loadRemote: async () => Buffer.from('png-bytes'),
+      loadRemote: async () => PNG_BYTES,
       sanitizeEmbedded: async () => ({ status: 'unavailable', message: 'unused' }),
       now: () => 0,
     })
