@@ -22,6 +22,7 @@
     "start:server": "node --import ./src/bin/register-hooks.ts ./src/bin/server.ts",
     "start:collect": "node --import ./src/bin/register-hooks.ts ./src/bin/collect.ts",
     "images": "tsx src/bin/images",
+    "start:billing": "node --import ./src/bin/register-hooks.ts ./src/bin/billing.ts",
     "start:images": "node --import ./src/bin/register-hooks.ts ./src/bin/images.ts",
     "start:ipfs": "node --import ./src/bin/register-hooks.ts ./src/bin/ipfs.ts",
     "etherscan": "tsx src/bin/etherscan",

@@ -38,7 +38,7 @@ export const parseTopUpDollars = (text: string | undefined): number | null => {
  *
  * @param chainId - The EVM chain id.
  */
-export const caipNetworkOf = (chainId: number) => `eip155:${chainId}`
+export const caipNetworkOf = (chainId: number): `eip155:${number}` => `eip155:${chainId}`
 
 /**
  * The price x402 charges for the top-up named in a request URL. The route checks the amount before it asks

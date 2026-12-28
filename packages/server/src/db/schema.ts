@@ -926,6 +926,32 @@ export const creditLedger = pgTable(
   ],
 )
 
+/**
+ * One paid authorisation, from verification until its credit is written. `status` moves from `pending`
+ * (recorded before settlement, not known to have settled) to `settled` (the transaction hash is stored) to
+ * `credited` (the ledger row is written in the same transaction). `expired` marks an authorisation the chain
+ * never used. The unique key is the authorisation itself, so one payment is recorded once.
+ */
+export const pendingCredit = pgTable(
+  'pending_credit',
+  {
+    id: bigint({ mode: 'number' }).generatedAlwaysAsIdentity().primaryKey(),
+    chain: text().notNull(),
+    asset: text().notNull(),
+    payer: text().notNull(),
+    nonce: text().notNull(),
+    walletAddress: text('wallet_address')
+      .notNull()
+      .references(() => account.walletAddress),
+    amountMicroDollars: bigint('amount_micro_dollars', { mode: 'number' }).notNull(),
+    status: text().notNull(),
+    transactionHash: text('transaction_hash'),
+    createdAt: timestamp('created_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+  },
+  (table) => [unique('pending_credit_authorization_key').on(table.chain, table.asset, table.payer, table.nonce)],
+)
+
 /** Daily usage per account, written by the daily charge job (a later phase). */
 export const usageDaily = pgTable(
   'usage_daily',

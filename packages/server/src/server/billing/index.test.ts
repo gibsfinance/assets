@@ -1,6 +1,6 @@
 import express from 'express'
 import request from 'supertest'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, type Mock } from 'vitest'
 import { x402Client } from '@x402/core/client'
 import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from '@x402/core/http'
 import type { FacilitatorClient, x402HTTPResourceServer } from '@x402/core/server'
@@ -124,6 +124,7 @@ describe('POST /billing/top-up', () => {
       amountMicroDollars: 5_000_000,
       chain: NETWORK,
       transactionHash: TRANSACTION,
+      walletAddress: SESSION_WALLET,
     })
     expect(store.ledger).toHaveLength(1)
     expect(store.ledger[0]).toMatchObject({

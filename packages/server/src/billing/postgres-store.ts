@@ -1,13 +1,13 @@
 /**
  * @module billing/postgres-store
  * The Postgres implementation of `BillingStore`. The unique index on `credit_ledger (chain, transaction_hash)`
- * is what stops one payment crediting twice: `insertLedgerRow` relies on it, and the Postgres integration
+ * is what stops one payment crediting twice: `creditSettledPayment` relies on it, and the Postgres integration
  * test checks it against a real database.
  */
-import { and, desc, eq, gt, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { DrizzleDB } from '../db/drizzle'
 import * as s from '../db/schema'
-import type { BillingStore } from './store'
+import type { AuthorizationKey, BillingStore, PendingCredit, PendingCreditStatus } from './store'
 
 /**
  * The store on the server's shared database handle. The handle is loaded on first use, so importing this
@@ -17,6 +17,36 @@ import type { BillingStore } from './store'
  */
 export const getProductionBillingStore = async (): Promise<BillingStore> =>
   createPostgresBillingStore((await import('../db/drizzle')).getDrizzle())
+
+/**
+ * The condition that matches one paid authorisation by its key.
+ *
+ * @param key - The authorisation's chain, asset, payer and nonce.
+ */
+const matchKey = (key: AuthorizationKey) =>
+  and(
+    eq(s.pendingCredit.chain, key.chain),
+    eq(s.pendingCredit.asset, key.asset),
+    eq(s.pendingCredit.payer, key.payer),
+    eq(s.pendingCredit.nonce, key.nonce),
+  )
+
+/**
+ * A stored authorisation row as the store's type. The status column is text, so the values are checked here.
+ *
+ * @param row - One row of `pending_credit`.
+ */
+const toPendingCredit = (row: typeof s.pendingCredit.$inferSelect): PendingCredit => ({
+  chain: row.chain,
+  asset: row.asset,
+  payer: row.payer,
+  nonce: row.nonce,
+  walletAddress: row.walletAddress,
+  amountMicroDollars: row.amountMicroDollars,
+  status: row.status as PendingCreditStatus,
+  transactionHash: row.transactionHash,
+  createdAt: row.createdAt,
+})
 
 /**
  * Builds the store on a Drizzle database handle.
@@ -82,4 +112,62 @@ export const createPostgresBillingStore = (db: DrizzleDB): BillingStore => ({
       .where(eq(s.creditLedger.walletAddress, walletAddress))
     return Number(rows[0]?.total ?? 0)
   },
+  recordPendingCredit: async (row) => {
+    await db
+      .insert(s.pendingCredit)
+      .values({ ...row, status: 'pending' })
+      .onConflictDoNothing({
+        target: [s.pendingCredit.chain, s.pendingCredit.asset, s.pendingCredit.payer, s.pendingCredit.nonce],
+      })
+  },
+  findPendingCredit: async (key) => {
+    const rows = await db.select().from(s.pendingCredit).where(matchKey(key)).limit(1)
+    return rows[0] ? toPendingCredit(rows[0]) : null
+  },
+  markPendingSettled: async ({ key, transactionHash }) => {
+    await db
+      .update(s.pendingCredit)
+      .set({ status: 'settled', transactionHash, updatedAt: new Date() })
+      .where(and(matchKey(key), eq(s.pendingCredit.status, 'pending')))
+  },
+  creditSettledPayment: async ({ key, now }) =>
+    db.transaction(async (tx) => {
+      const settled = await tx
+        .update(s.pendingCredit)
+        .set({ status: 'credited', updatedAt: now })
+        .where(and(matchKey(key), eq(s.pendingCredit.status, 'settled')))
+        .returning({
+          walletAddress: s.pendingCredit.walletAddress,
+          amountMicroDollars: s.pendingCredit.amountMicroDollars,
+          transactionHash: s.pendingCredit.transactionHash,
+        })
+      const [row] = settled
+      if (row?.transactionHash === null || row === undefined) return false
+      const inserted = await tx
+        .insert(s.creditLedger)
+        .values({
+          walletAddress: row.walletAddress,
+          kind: 'top-up',
+          amountMicroDollars: row.amountMicroDollars,
+          chain: key.chain,
+          transactionHash: row.transactionHash,
+        })
+        .onConflictDoNothing({ target: [s.creditLedger.chain, s.creditLedger.transactionHash] })
+        .returning({ id: s.creditLedger.id })
+      return inserted.length > 0
+    }),
+  markPendingExpired: async (key) => {
+    await db
+      .update(s.pendingCredit)
+      .set({ status: 'expired', updatedAt: new Date() })
+      .where(and(matchKey(key), eq(s.pendingCredit.status, 'pending')))
+  },
+  listOpenPendingCredits: async () =>
+    (
+      await db
+        .select()
+        .from(s.pendingCredit)
+        .where(inArray(s.pendingCredit.status, ['pending', 'settled']))
+        .orderBy(asc(s.pendingCredit.id))
+    ).map(toPendingCredit),
 })

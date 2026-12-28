@@ -11,10 +11,19 @@ import type {
   x402HTTPResourceServer,
   FacilitatorClient,
 } from '@x402/core/server'
+import { decodePaymentSignatureHeader } from '@x402/core/http'
 import { HTTPFacilitatorClient } from '@x402/core/server'
 import type { BillingSettings } from '../../billing/settings'
 import type { BillingStore } from '../../billing/store'
 import { findSessionWallet, readSessionToken } from '../../billing/sign-in'
+import {
+  creditSettledPayment,
+  normalizeKey,
+  recordAuthorization,
+  recordSettlement,
+  type CreditRetryOptions,
+} from '../../billing/pending-credit'
+import type { AuthorizationKey, PendingCredit } from '../../billing/store'
 import { TOP_UP_PATH, createTopUpServer, parseTopUpDollars } from '../../billing/top-up'
 import { nextOnError } from '../utils'
 
@@ -26,6 +35,8 @@ export type BillingRouterOptions = {
   createFacilitator?: (url: string) => FacilitatorClient
   /** Builds the payment server. Defaults to `createTopUpServer`; a test may replace it. */
   createServer?: (input: { payTo: string; facilitator: FacilitatorClient }) => x402HTTPResourceServer
+  /** Retry settings for the ledger write after a settlement. Tests shorten the wait. */
+  creditRetry?: CreditRetryOptions
 }
 
 /**
@@ -50,6 +61,80 @@ const adapterOf = (req: Request): HTTPAdapter => ({
  */
 const sendInstructions = (res: Response, response: HTTPResponseInstructions): void => {
   res.status(response.status).set(response.headers).set('cache-control', 'no-store').json(response.body)
+}
+
+/**
+ * Decodes a payment signature header.
+ *
+ * @param header - The raw `payment-signature` header.
+ * @returns The decoded payload, or null when the header is not a payment signature.
+ */
+const decodeOrNull = (header: string): ReturnType<typeof decodePaymentSignatureHeader> | null => {
+  try {
+    return decodePaymentSignatureHeader(header)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The authorisation a payment signature names. The signature is not trusted until the facilitator verifies it;
+ * this only reads the key so a resend can be recognised before any verify or settle call.
+ *
+ * @param header - The raw `payment-signature` header.
+ * @returns The key, or null when the header does not decode or the payload names no payer and nonce.
+ */
+const keyOfPaymentHeader = (header: string): AuthorizationKey | null => {
+  const payload = decodeOrNull(header)
+  if (payload === null) return null
+  const authorization = (payload.payload as { authorization?: { from?: unknown; nonce?: unknown } }).authorization
+  if (typeof authorization?.from !== 'string' || typeof authorization.nonce !== 'string') return null
+  return normalizeKey({
+    chain: payload.accepted.network,
+    asset: payload.accepted.asset,
+    payer: authorization.from,
+    nonce: authorization.nonce,
+  })
+}
+
+/** The fields a client needs to keep a payment's receipt. */
+const receiptOf = (row: PendingCredit) => ({
+  walletAddress: row.walletAddress,
+  amountMicroDollars: row.amountMicroDollars,
+  chain: row.chain,
+  transactionHash: row.transactionHash,
+})
+
+/**
+ * The answer to a resend of a payment already stored as `settled`, `credited` or `expired`. A `settled` payment
+ * is credited here, without verify or settle. The caller must be the account the payment was made for.
+ *
+ * @param input - The store, the stored row, the caller's wallet and the retry settings.
+ * @returns The status and body to send.
+ */
+const answerStoredPayment = async (input: {
+  store: BillingStore
+  existing: PendingCredit
+  walletAddress: string
+  retry?: CreditRetryOptions
+}): Promise<{ status: number; body: object }> => {
+  const { existing } = input
+  if (existing.walletAddress !== input.walletAddress) {
+    return { status: 409, body: { error: 'payment belongs to another account' } }
+  }
+  if (existing.status === 'expired') return { status: 409, body: { error: 'payment authorisation expired' } }
+  if (existing.status === 'credited') return { status: 200, body: { credited: false, ...receiptOf(existing) } }
+  const outcome = await creditSettledPayment({ store: input.store, key: existing, now: new Date(), retry: input.retry })
+  if (outcome === 'unwritten') {
+    return {
+      status: 500,
+      body: {
+        error: 'payment settled but the credit is not written yet; keep the transaction hash',
+        ...receiptOf(existing),
+      },
+    }
+  }
+  return { status: 200, body: { credited: outcome === 'credited', ...receiptOf(existing) } }
 }
 
 /**
@@ -110,11 +195,26 @@ export const createBillingRouter = (options: BillingRouterOptions): Router => {
         res.status(503).set('cache-control', 'no-store').json({ error: 'payment service unavailable' })
         return
       }
+      const paymentHeader = req.get('payment-signature')
+      const key = paymentHeader === undefined ? null : keyOfPaymentHeader(paymentHeader)
+      if (paymentHeader !== undefined && key === null) {
+        res.status(400).set('cache-control', 'no-store').json({ error: 'payment has no authorization' })
+        return
+      }
+      const existing = key === null ? null : await store.findPendingCredit(key)
+      const stored =
+        existing !== null && existing.status !== 'pending'
+          ? await answerStoredPayment({ store, existing, walletAddress, retry: options.creditRetry })
+          : null
+      if (stored !== null) {
+        res.status(stored.status).set('cache-control', 'no-store').json(stored.body)
+        return
+      }
       const context = {
         adapter: adapterOf(req),
         path: TOP_UP_PATH,
         method: req.method,
-        paymentHeader: req.get('payment-signature'),
+        paymentHeader,
       }
       const result = await httpServer.processHTTPRequest(context)
       if (result.type === 'no-payment-required') {
@@ -123,6 +223,21 @@ export const createBillingRouter = (options: BillingRouterOptions): Router => {
       }
       if (result.type === 'payment-error') {
         sendInstructions(res, result.response)
+        return
+      }
+      // USDC has six decimals, so its atomic amount is already micro-dollars.
+      const amountMicroDollars = Number(result.paymentRequirements.amount)
+      if (key === null) {
+        res.status(400).set('cache-control', 'no-store').json({ error: 'payment has no authorization' })
+        return
+      }
+      const recorded = await recordAuthorization({
+        store,
+        row: { ...key, walletAddress, amountMicroDollars },
+        retry: options.creditRetry,
+      })
+      if (!recorded) {
+        res.status(503).set('cache-control', 'no-store').json({ error: 'payment not made: nothing was charged' })
         return
       }
       const settled = await httpServer.processSettlement(
@@ -137,21 +252,25 @@ export const createBillingRouter = (options: BillingRouterOptions): Router => {
         sendInstructions(res, settled.response)
         return
       }
-      // USDC has six decimals, so its atomic amount is already micro-dollars.
-      const amountMicroDollars = Number(result.paymentRequirements.amount)
-      const credited = await store.insertLedgerRow({
-        walletAddress,
-        kind: 'top-up',
-        amountMicroDollars,
-        chain: settled.network,
+      res.set(settled.headers).set('cache-control', 'no-store')
+      const receipt = { walletAddress, amountMicroDollars, chain: key.chain, transactionHash: settled.transaction }
+      const marked = await recordSettlement({
+        store,
+        key,
         transactionHash: settled.transaction,
+        retry: options.creditRetry,
       })
-      res.set(settled.headers).set('cache-control', 'no-store').json({
-        credited,
-        amountMicroDollars,
-        chain: settled.network,
-        transactionHash: settled.transaction,
-      })
+      const outcome = marked
+        ? await creditSettledPayment({ store, key, now: new Date(), retry: options.creditRetry })
+        : 'unwritten'
+      if (outcome === 'unwritten') {
+        // The customer was charged, so the answer carries the receipt. The admin command resolves the row.
+        res
+          .status(500)
+          .json({ error: 'payment settled but the credit is not written yet; keep the transaction hash', ...receipt })
+        return
+      }
+      res.json({ credited: outcome === 'credited', ...receipt })
     }),
   )
 
