@@ -14,7 +14,12 @@ import { sharedRemoteImages, sharedSanitizer } from './remote-image'
 import { sanitizeWithPlace } from './sanitizer-pool'
 import { refuse } from './refusal'
 import { createChainReader, type ContractReader } from '../../item-image/chain-reader'
-import { createItemImageService, type ItemImageAnswer, type ItemImageRequest } from '../../item-image/item-image'
+import {
+  createEmbeddedPictureCache,
+  createItemImageService,
+  type ItemImageAnswer,
+  type ItemImageRequest,
+} from '../../item-image/item-image'
 import { fetchMetadataText } from '../../item-image/item-metadata'
 import { parseTokenNumber } from '../../item-image/token-number'
 
@@ -62,6 +67,9 @@ async function readerFor(chainId: number): Promise<ContractReader | undefined> {
   return reader
 }
 
+/** Sanitized embedded pictures, one cache for every chain, so the memory limit is not multiplied by the chain count. */
+const sharedEmbeddedPictures = createEmbeddedPictureCache(() => Date.now())
+
 /** The item image services, one per chain, built on first use from that chain's reader. Each keeps its caches. */
 const answerers = new Map<number, (request: ItemImageRequest) => Promise<ItemImageAnswer>>()
 
@@ -79,6 +87,7 @@ function answererFor(chainId: number, reader: ContractReader): (request: ItemIma
     readContract: (_chainId, read) => reader(read),
     fetchText: (uri) => fetchMetadataText(uri),
     loadRemote: (request) => sharedRemoteImages.load(request),
+    embeddedPictures: sharedEmbeddedPictures,
     sanitizeEmbedded: (bytes, ext) =>
       sanitizeWithPlace(sharedSanitizer, { bytes, ext }).catch(() => ({
         status: 'unavailable' as const,

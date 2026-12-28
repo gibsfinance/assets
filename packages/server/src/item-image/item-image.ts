@@ -33,6 +33,8 @@ export interface ItemImageDependencies {
   loadRemote: (request: { uri: string; ext: string }) => Promise<Buffer | null | typeof REMOTE_IMAGE_SHED>
   /** Sanitizes a picture embedded in the metadata, through the shared sanitizer pool. Says how the attempt ended. */
   sanitizeEmbedded: (bytes: Buffer, ext: string) => Promise<SanitizeAttempt>
+  /** Embedded pictures, shared across chains when given. Defaults to a cache of this service's own. */
+  embeddedPictures?: AnswerCache<ItemImageAnswer>
   now?: () => number
 }
 
@@ -87,38 +89,89 @@ export interface AnswerCache<Value> {
   set: (key: string, value: Value, ttlMs: number) => void
 }
 
+/** Limits and clock for `createAnswerCache`. */
+export interface AnswerCacheOptions<Value> {
+  now: () => number
+  /** Most entries kept. */
+  maxEntries?: number
+  /** Most bytes kept, as `sizeOf` counts them. */
+  maxBytes?: number
+  /** Bytes one value takes. Zero when the cache is not bounded by size. */
+  sizeOf?: (value: Value) => number
+}
+
 /**
- * Build a bounded cache whose entries expire.
+ * Build a bounded cache whose entries expire. On each write it drops expired entries, then the oldest
+ * entries while it is over either limit.
  *
  * @param options.now The clock.
  * @param options.maxEntries The most entries kept.
+ * @param options.maxBytes The most bytes kept.
+ * @param options.sizeOf The bytes one value takes.
  * @returns The cache.
  */
 export function createAnswerCache<Value>({
   now,
   maxEntries = CACHE_MAX_ENTRIES,
-}: {
-  now: () => number
-  maxEntries?: number
-}): AnswerCache<Value> {
-  const entries = new Map<string, { value: Value; expiresAt: number }>()
+  maxBytes = Number.POSITIVE_INFINITY,
+  sizeOf = () => 0,
+}: AnswerCacheOptions<Value>): AnswerCache<Value> {
+  const entries = new Map<string, { value: Value; expiresAt: number; size: number }>()
+  let totalBytes = 0
+  const forget = (key: string): void => {
+    const entry = entries.get(key)
+    if (!entry) return
+    totalBytes -= entry.size
+    entries.delete(key)
+  }
+  const dropExpired = (): void => {
+    const time = now()
+    for (const [key, entry] of entries) if (entry.expiresAt <= time) forget(key)
+  }
   return {
     get(key) {
       const entry = entries.get(key)
       if (!entry) return undefined
       if (entry.expiresAt <= now()) {
-        entries.delete(key)
+        forget(key)
         return undefined
       }
       return entry.value
     },
     set(key, value, ttlMs) {
-      entries.delete(key)
-      entries.set(key, { value, expiresAt: now() + ttlMs })
-      const oldest = entries.keys().next()
-      if (entries.size > maxEntries && !oldest.done) entries.delete(oldest.value)
+      forget(key)
+      dropExpired()
+      const size = sizeOf(value)
+      entries.set(key, { value, expiresAt: now() + ttlMs, size })
+      totalBytes += size
+      while (entries.size > maxEntries || totalBytes > maxBytes) {
+        const oldest = entries.keys().next()
+        if (oldest.done) return
+        forget(oldest.value)
+      }
     },
   }
+}
+
+/** Most embedded pictures held across every chain. */
+export const EMBEDDED_PICTURE_CACHE_MAX_ENTRIES = 200
+/** Most bytes of embedded pictures held across every chain. */
+export const EMBEDDED_PICTURE_CACHE_MAX_BYTES = 32 * 1024 * 1024
+
+/**
+ * The cache of sanitized embedded pictures. One instance is shared by every chain: its keys carry the
+ * chain id, and one set of limits bounds the memory in total.
+ *
+ * @param now The clock.
+ * @returns The cache.
+ */
+export function createEmbeddedPictureCache(now: () => number): AnswerCache<ItemImageAnswer> {
+  return createAnswerCache<ItemImageAnswer>({
+    now,
+    maxEntries: EMBEDDED_PICTURE_CACHE_MAX_ENTRIES,
+    maxBytes: EMBEDDED_PICTURE_CACHE_MAX_BYTES,
+    sizeOf: (picture) => (picture.kind === 'image' ? picture.bytes.length : 0),
+  })
 }
 
 /** Thrown when the chain could not be asked, so the caller answers unavailable. */
@@ -137,7 +190,7 @@ export function createItemImageService(
   const now = dependencies.now ?? (() => Date.now())
   const standards = createAnswerCache<ItemStandard | null>({ now })
   const notFound = createAnswerCache<string>({ now })
-  const embeddedPictures = createAnswerCache<ItemImageAnswer>({ now })
+  const embeddedPictures = dependencies.embeddedPictures ?? createEmbeddedPictureCache(now)
 
   const answer = async (request: ItemImageRequest): Promise<ItemImageAnswer> => {
     const key = `${request.chainId}:${request.address.toLowerCase()}:${request.tokenNumber}`
