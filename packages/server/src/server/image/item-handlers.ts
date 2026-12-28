@@ -51,7 +51,10 @@ const gate = createConcurrencyGate({ limit: ITEM_CONCURRENCY })
  * Remote pictures of items. It has its own loader, because it fetches through the project fetch, which reads
  * `ipfs://` addresses through the gateways. The shared loader's fetch does not, so those pictures never loaded.
  */
-const itemRemoteImages = createRemoteImageLoader({ sanitizer: sharedSanitizer, fetchImpl: projectFetch as typeof fetch })
+const itemRemoteImages = createRemoteImageLoader({
+  sanitizer: sharedSanitizer,
+  fetchImpl: projectFetch as typeof fetch,
+})
 
 /** Readers, one per chain, built on first use. */
 const readers = new Map<number, ContractReader>()

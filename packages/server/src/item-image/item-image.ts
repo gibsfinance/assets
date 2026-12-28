@@ -19,6 +19,9 @@ export interface ItemImageRequest {
   tokenNumber: bigint
 }
 
+/** A picture the service answers with. */
+export type ItemPicture = Extract<ItemImageAnswer, { kind: 'image' }>
+
 /** The answer. `unavailable` is a load problem, not a verdict, and is never cached. */
 export type ItemImageAnswer =
   { kind: 'image'; mediaType: string; bytes: Buffer } | { kind: 'not-found'; reason: string } | { kind: 'unavailable' }
@@ -35,7 +38,7 @@ export interface ItemImageDependencies {
   /** Sanitizes a picture embedded in the metadata, through the shared sanitizer pool. Says how the attempt ended. */
   sanitizeEmbedded: (bytes: Buffer, ext: string) => Promise<SanitizeAttempt>
   /** Embedded pictures, shared across chains when given. Defaults to a cache of this service's own. */
-  embeddedPictures?: AnswerCache<ItemImageAnswer>
+  embeddedPictures?: AnswerCache<ItemPicture>
   now?: () => number
 }
 
@@ -109,11 +112,8 @@ export function createAnswerCache<Value>({
       const size = sizeOf(value)
       entries.set(key, { value, expiresAt: now() + ttlMs, size })
       totalBytes += size
-      while (entries.size > maxEntries || totalBytes > maxBytes) {
-        const oldest = entries.keys().next()
-        if (oldest.done) return
-        forget(oldest.value)
-      }
+      // Over a limit means at least one entry is held, so the first key is there.
+      while (entries.size > maxEntries || totalBytes > maxBytes) forget(entries.keys().next().value as string)
     },
   }
 }
@@ -130,12 +130,12 @@ export const EMBEDDED_PICTURE_CACHE_MAX_BYTES = 32 * 1024 * 1024
  * @param now The clock.
  * @returns The cache.
  */
-export function createEmbeddedPictureCache(now: () => number): AnswerCache<ItemImageAnswer> {
-  return createAnswerCache<ItemImageAnswer>({
+export function createEmbeddedPictureCache(now: () => number): AnswerCache<ItemPicture> {
+  return createAnswerCache<ItemPicture>({
     now,
     maxEntries: EMBEDDED_PICTURE_CACHE_MAX_ENTRIES,
     maxBytes: EMBEDDED_PICTURE_CACHE_MAX_BYTES,
-    sizeOf: (picture) => (picture.kind === 'image' ? picture.bytes.length : 0),
+    sizeOf: (picture) => picture.bytes.length,
   })
 }
 
@@ -234,7 +234,7 @@ export function createItemImageService(
     if (attempt.status === 'sanitized') {
       const mediaType = mediaTypeOfBytes(attempt.bytes)
       if (mediaType === undefined) return rememberNotFound(key, 'unsupported-picture-type')
-      const picture: ItemImageAnswer = { kind: 'image', mediaType, bytes: attempt.bytes }
+      const picture: ItemPicture = { kind: 'image', mediaType, bytes: attempt.bytes }
       embeddedPictures.set(key, picture, EMBEDDED_PICTURE_TTL_MS)
       return picture
     }
