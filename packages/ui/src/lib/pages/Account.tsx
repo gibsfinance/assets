@@ -1,30 +1,71 @@
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
-import BalancePanel, { type BalancePanelProps } from '../components/BalancePanel'
+import { useState } from 'react'
+import { skipToken, useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import AddContractForm, { type PinDraft, type PinPreviewState } from '../components/AddContractForm'
 import LedgerTable, { type LedgerTableProps } from '../components/LedgerTable'
+import OverviewPanel, { type OverviewPanelProps } from '../components/OverviewPanel'
+import PinnedContracts, { type PinnedContractsProps } from '../components/PinnedContracts'
 import SignInPanel from '../components/SignInPanel'
 import TopUpForm from '../components/TopUpForm'
 import {
   fetchLedger,
   fetchSession,
   postSignOut,
-  probeBillingEnabled,
   requestTopUp,
   WalletMissingError,
   type Ledger,
   type TopUpOutcome,
 } from '../account/account-api'
+import {
+  addPin,
+  fetchBillingStatus,
+  fetchPinPreview,
+  fetchPins,
+  fetchUsage,
+  removePin,
+  type AddPinResult,
+  type BillingStatus,
+  type Pin,
+  type PinPreview,
+  type UsageDay,
+} from '../account/pins-api'
 import { createPaymentFetch, injectedWallet, signInWithWallet } from '../account/wallet'
-import { describeAccountError, spentLastDayMicroDollars } from '../utils/account'
+import { describeAccountError } from '../utils/account'
+import { pinKey } from '../utils/pins'
+import { truncateAddress } from '../utils/formatting'
 
-/** The balance panel's state, read from the ledger query. */
-const balancePanelState = (query: UseQueryResult<Ledger | null>): BalancePanelProps => {
-  const ledger = query.data
-  if (query.isError || ledger === null) return { status: 'error' }
-  if (ledger === undefined) return { status: 'loading' }
+/** Days of usage the overview chart shows. */
+const USAGE_DAYS = 30
+
+/** The sentence under the add form for a refused add. An accepted add shows nothing. */
+const addRefusalMessage = (result: AddPinResult | undefined): string | null => {
+  if (result?.kind === 'already-pinned') return 'This contract is already pinned on this account.'
+  if (result?.kind === 'not-a-token-contract')
+    return 'No token standard was detected, so this address cannot be pinned.'
+  return null
+}
+
+/** The add form's preview, from the preview query and the draft it was asked about. */
+const previewState = (draft: PinDraft | null, query: UseQueryResult<PinPreview>): PinPreviewState => {
+  if (draft === null) return { status: 'idle' }
+  if (query.isError) return { status: 'error' }
+  if (query.data === undefined) return { status: 'loading' }
+  return { status: 'ready', standard: query.data.standard, dailyCostMicroDollars: query.data.dailyCostMicroDollars }
+}
+
+/** The overview's state, from the three queries it reads. Any failure shows as a failure. */
+const overviewState = (
+  ledger: UseQueryResult<Ledger | null>,
+  pins: UseQueryResult<Pin[]>,
+  usage: UseQueryResult<UsageDay[]>,
+): OverviewPanelProps => {
+  if (ledger.isError || pins.isError || usage.isError) return { status: 'error' }
+  if (!ledger.data || !pins.data || !usage.data) return { status: 'loading' }
+  const dailyCostMicroDollars = pins.data.reduce((total, pin) => total + pin.dailyCostMicroDollars, 0)
   return {
     status: 'ready',
-    balanceMicroDollars: ledger.balanceMicroDollars,
-    spentLastDayMicroDollars: spentLastDayMicroDollars(ledger.rows, Date.now()),
+    balanceMicroDollars: ledger.data.balanceMicroDollars,
+    dailyCostMicroDollars,
+    usageDays: usage.data,
   }
 }
 
@@ -44,7 +85,7 @@ const topUpNotice = (outcome: TopUpOutcome | undefined): string | null => {
 
 /** What the top-up section shows: a check, a failed check, the form, or the notice that billing is off. */
 type TopUpSectionProps = {
-  billing: UseQueryResult<boolean>
+  billing: UseQueryResult<BillingStatus>
   billingOff: boolean
   pending: boolean
   error: string | null
@@ -52,7 +93,7 @@ type TopUpSectionProps = {
   onSubmit: (dollars: number) => void
 }
 
-/** The top-up part of the page. Billing off, from either check, replaces the form with a notice. */
+/** The top-up part of the page. Billing off, from the status or the last payment, replaces the form with a notice. */
 function TopUpSection(props: TopUpSectionProps) {
   if (props.billing.isPending) return <p className="text-content-subtle">Checking billing…</p>
   if (props.billing.isError)
@@ -61,26 +102,65 @@ function TopUpSection(props: TopUpSectionProps) {
         Billing status could not be checked.
       </p>
     )
-  if (props.billing.data === false || props.billingOff) {
+  if (props.billing.data?.enabled === false || props.billingOff) {
     return <p className="text-content-subtle">Billing is not enabled on this server.</p>
   }
   return <TopUpForm pending={props.pending} error={props.error} notice={props.notice} onSubmit={props.onSubmit} />
 }
 
+/** Maps the pinned-contracts query and the removal in progress to the list's props. */
+const pinnedState = (
+  query: UseQueryResult<Pin[]>,
+  removal: { key: string | null; error: string | null; onRemove: (pin: Pin) => void },
+): PinnedContractsProps => {
+  if (query.isError) return { status: 'error' }
+  if (query.data === undefined) return { status: 'loading' }
+  return {
+    status: 'ready',
+    pins: query.data,
+    removingKey: removal.key,
+    removeError: removal.error,
+    onRemove: removal.onRemove,
+  }
+}
+
 /**
- * The account page: sign in with a wallet, then the balance, a top-up, and the ledger.
- * Billing off hides the top-up form and says so.
+ * The account page. Signed out, it explains gib.show and offers the wallet. Signed in, it shows the overview,
+ * the pinned contracts with the add flow, the top-up, and the ledger.
  */
 export default function Account() {
   const queryClient = useQueryClient()
-  const billing = useQuery({ queryKey: ['account', 'billing-enabled'], queryFn: probeBillingEnabled })
+  const [draft, setDraft] = useState<PinDraft | null>(null)
+  const billing = useQuery({ queryKey: ['account', 'billing-status'], queryFn: fetchBillingStatus })
   const session = useQuery({ queryKey: ['account', 'session'], queryFn: fetchSession })
   const signedIn = Boolean(session.data)
   const ledger = useQuery({ queryKey: ['account', 'ledger'], queryFn: fetchLedger, enabled: signedIn })
+  const pins = useQuery({ queryKey: ['account', 'pins'], queryFn: fetchPins, enabled: signedIn })
+  const usage = useQuery({
+    queryKey: ['account', 'usage', USAGE_DAYS],
+    queryFn: () => fetchUsage(USAGE_DAYS),
+    enabled: signedIn,
+  })
+  const preview = useQuery({
+    queryKey: ['account', 'pin-preview', draft],
+    queryFn: draft === null ? skipToken : () => fetchPinPreview(draft.chainId, draft.address),
+    enabled: signedIn,
+  })
   const refreshAccount = () => queryClient.invalidateQueries({ queryKey: ['account'] })
+  const refreshPins = () => queryClient.invalidateQueries({ queryKey: ['account', 'pins'] })
 
   const signIn = useMutation({ mutationFn: () => signInWithWallet(injectedWallet()), onSuccess: refreshAccount })
   const signOut = useMutation({ mutationFn: postSignOut, onSuccess: refreshAccount })
+  const add = useMutation({
+    mutationFn: (next: PinDraft) => addPin(next.chainId, next.address),
+    onSuccess: (result) => {
+      if (result.kind === 'added') void refreshPins()
+    },
+  })
+  const remove = useMutation({
+    mutationFn: (target: Pin) => removePin(target.chainId, target.address),
+    onSuccess: refreshAccount,
+  })
   const topUp = useMutation({
     mutationFn: async (dollars: number) => {
       const ethereum = injectedWallet()
@@ -90,9 +170,23 @@ export default function Account() {
     onSuccess: refreshAccount,
   })
 
+  const addError = add.isError ? describeAccountError(add.error) : addRefusalMessage(add.data)
+  const removeError = remove.isError ? describeAccountError(remove.error) : null
+  const pinsView = pinnedState(pins, {
+    key: remove.isPending && remove.variables ? pinKey(remove.variables) : null,
+    error: removeError,
+    onRemove: (target) => remove.mutate(target),
+  })
+  const addView = {
+    preview: previewState(draft, preview),
+    pending: add.isPending,
+    error: addError,
+    onDraftChange: setDraft,
+    onSubmit: (next: PinDraft) => add.mutate(next),
+  }
+
   return (
-    <main className="mx-auto flex max-w-4xl flex-col gap-8 p-6">
-      <h1 className="text-2xl font-semibold text-content-strong">Billing</h1>
+    <main className="mx-auto flex max-w-6xl flex-col gap-16 px-6 py-12">
       {session.isPending && <p className="text-content-subtle">Checking your session…</p>}
       {session.isError && (
         <p role="alert" className="text-danger-strong">
@@ -106,24 +200,50 @@ export default function Account() {
           onSignIn={() => signIn.mutate()}
         />
       )}
-      {signedIn && (
+      {signedIn && session.data && (
         <>
-          <section className="flex items-center justify-between gap-4">
-            <p className="font-mono text-sm text-content-body">Signed in as {session.data?.walletAddress}</p>
-            <button type="button" onClick={() => signOut.mutate()} className="text-sm text-accent-content underline">
+          <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle pb-6">
+            <div className="flex flex-col gap-1">
+              <h1 className="font-heading text-3xl font-semibold text-content-strong">Your account</h1>
+              <p className="font-mono text-sm text-content-muted">{truncateAddress(session.data.walletAddress)}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => signOut.mutate()}
+              className="rounded-md px-3 py-2 text-sm text-content-control underline-offset-4 hover:underline">
               Sign out
             </button>
+          </header>
+          <OverviewPanel {...overviewState(ledger, pins, usage)} />
+          <section className="flex flex-col gap-8" aria-labelledby="pinned-heading">
+            <h2 id="pinned-heading" className="font-heading text-2xl font-semibold text-content-strong">
+              Pinned contracts
+            </h2>
+            <PinnedContracts {...pinsView} />
+            <div className="flex flex-col gap-5 border-t border-border-subtle pt-8">
+              <h3 className="font-heading text-lg font-semibold text-content-strong">Pin a contract</h3>
+              <AddContractForm {...addView} />
+            </div>
           </section>
-          <BalancePanel {...balancePanelState(ledger)} />
-          <TopUpSection
-            billing={billing}
-            billingOff={topUp.data?.kind === 'billing-off'}
-            pending={topUp.isPending}
-            error={topUp.isError ? describeAccountError(topUp.error) : null}
-            notice={topUpNotice(topUp.data)}
-            onSubmit={(dollars) => topUp.mutate(dollars)}
-          />
-          <LedgerTable {...ledgerTableState(ledger)} />
+          <section className="flex flex-col gap-6" aria-labelledby="top-up-heading">
+            <h2 id="top-up-heading" className="font-heading text-2xl font-semibold text-content-strong">
+              Top up
+            </h2>
+            <TopUpSection
+              billing={billing}
+              billingOff={topUp.data?.kind === 'billing-off'}
+              pending={topUp.isPending}
+              error={topUp.isError ? describeAccountError(topUp.error) : null}
+              notice={topUpNotice(topUp.data)}
+              onSubmit={(dollars) => topUp.mutate(dollars)}
+            />
+          </section>
+          <section className="flex flex-col gap-6" aria-labelledby="ledger-heading">
+            <h2 id="ledger-heading" className="font-heading text-2xl font-semibold text-content-strong">
+              Ledger
+            </h2>
+            <LedgerTable {...ledgerTableState(ledger)} />
+          </section>
         </>
       )}
     </main>
