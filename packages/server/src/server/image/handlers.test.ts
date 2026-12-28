@@ -2257,4 +2257,25 @@ describe('getImage collection fallback', () => {
     expect(outer).toHaveBeenCalledTimes(1)
     expect(outer.mock.calls[0][0]).toMatchObject({ status: 404 })
   })
+
+  it('serves the token logo, not the fallback, when the lookup finds one', async () => {
+    const img = makeImage({ ext: '.png' })
+    vi.mocked(getDefaultListOrderId).mockReturnValue(null)
+    const chain = makeDrizzleChain([
+      {
+        provider: { key: 'test' },
+        list: { listId: '1' },
+        list_token: { tokenId: '1' },
+        token: { networkId: 'eip155:1' },
+        image: img,
+      },
+    ])
+    vi.mocked(getDrizzle).mockReturnValue(chain as any)
+    vi.mocked(maybeResize).mockResolvedValue(false as any)
+    const fallback = vi.fn()
+    const handler = getImage(false, fallback)
+    const req = mockRequest({ params: { chainId: '1', address: TEST_ADDRESS }, query: {} })
+    await handler(req, mockResponse(), vi.fn())
+    expect(fallback).not.toHaveBeenCalled()
+  })
 })

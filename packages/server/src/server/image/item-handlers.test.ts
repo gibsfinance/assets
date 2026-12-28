@@ -109,7 +109,7 @@ const fakeResponse = () => {
   return response
 }
 
-type ItemParams = { chainId: string; address: string; tokenNumber: string }
+type ItemParams = { chainId: string; address: string; tokenNumber?: string }
 
 const request = (params: ItemParams, remoteAddress = PUBLIC_CALLER) =>
   ({ params, headers: {}, ip: remoteAddress }) as unknown as Request<ItemParams>

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createRemoteImageLoader } from './remote-image'
+import { createRemoteImageLoader, REMOTE_IMAGE_SHED } from './remote-image'
 
 // A PNG signature followed by filler, so the format is read from the bytes.
 const pngOf = (size: number) => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(size, 0)])
@@ -10,13 +10,29 @@ const svgOf = (size: number) =>
 const loaderServing = (body: Buffer) => {
   const sanitize = vi.fn(async (bytes: Buffer) => bytes)
   const loader = createRemoteImageLoader({
-    fetchImpl: async () => new Response(body),
+    fetchImpl: async () => new Response(new Uint8Array(body)),
     sanitize,
     maxBytes: 8 * 1024 * 1024,
     vectorMaxBytes: 512 * 1024,
   })
   return { loader, sanitize }
 }
+
+describe('remote image transient failures', () => {
+  it('sheds a failed download when transient failures are shed, and charges it otherwise', async () => {
+    const failing = async () => {
+      throw new TypeError('connection reset')
+    }
+    const shedding = createRemoteImageLoader({
+      fetchImpl: failing,
+      sanitize: async (bytes: Buffer) => bytes,
+      shedTransientFailures: true,
+    })
+    const charging = createRemoteImageLoader({ fetchImpl: failing, sanitize: async (bytes: Buffer) => bytes })
+    expect(await shedding.load({ uri: 'https://example.test/a.png', ext: '' })).toBe(REMOTE_IMAGE_SHED)
+    expect(await charging.load({ uri: 'https://example.test/a.png', ext: '' })).toBeNull()
+  })
+})
 
 describe('remote image vector cap', () => {
   it('refuses an SVG over the vector cap before the sanitizer runs', async () => {
