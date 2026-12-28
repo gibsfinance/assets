@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ContractReadOutcome } from '../item-image/chain-reader'
-import { ChainUnavailable, detectContractStandard, detectPinStandard, findChain } from './pin-chain'
+import { ChainUnavailable, detectContractStandard, detectPinStandard, findChain, readContractName } from './pin-chain'
 
 const { reader } = vi.hoisted(() => ({ reader: vi.fn() }))
 vi.mock('../item-image/chain-reader', () => ({ createChainReader: () => reader }))
@@ -78,5 +78,29 @@ describe('findChain', () => {
   it('finds a configured chain and answers undefined for an unknown id', async () => {
     expect((await findChain(1))?.id).toBe(1)
     expect(await findChain(999_999_999)).toBeUndefined()
+  })
+})
+
+describe('readContractName', () => {
+  it('returns the name the contract gives, read with name()', async () => {
+    reader.mockResolvedValueOnce({ ok: true, value: 'Test Collection' })
+    expect(await readContractName(1, ADDRESS)).toBe('Test Collection')
+    expect(reader).toHaveBeenLastCalledWith(expect.objectContaining({ functionName: 'name', args: [] }))
+  })
+
+  it('returns null when the contract reverts or answers something that is not text', async () => {
+    reader.mockResolvedValueOnce({ ok: false, reason: 'reverted' })
+    expect(await readContractName(1, ADDRESS)).toBeNull()
+    reader.mockResolvedValueOnce({ ok: true, value: 7 })
+    expect(await readContractName(1, ADDRESS)).toBeNull()
+  })
+
+  it('throws ChainUnavailable when the chain cannot answer', async () => {
+    reader.mockResolvedValueOnce({ ok: false, reason: 'unavailable' })
+    await expect(readContractName(1, ADDRESS)).rejects.toBeInstanceOf(ChainUnavailable)
+  })
+
+  it('throws ChainUnavailable for a chain that is not configured', async () => {
+    await expect(readContractName(2, ADDRESS)).rejects.toBeInstanceOf(ChainUnavailable)
   })
 })

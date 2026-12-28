@@ -794,7 +794,7 @@ export const openapi = {
         summary: 'Pinned contracts of the signed-in account',
         'x-example': '/account/pins',
         description:
-          'The contracts this account pinned, with what each stores now and its daily cost in micro-dollars. Only the signed-in account sees its pins. lastInvalidatedAt is null until invalidation exists.',
+          "The contracts this account pinned, with what each stores now and its daily cost in micro-dollars. Only the signed-in account sees its pins. name is the contract's name() read from the chain, or null when it has none or the chain cannot answer. lastInvalidatedAt is null until invalidation exists.",
         responses: {
           '200': { description: 'The pins.' },
           '401': { description: 'No valid session.' },
@@ -834,7 +834,7 @@ export const openapi = {
         summary: 'Preview a pin before it is made',
         'x-example': '/account/pins/preview?chainId=1&address=0x0000000000000000000000000000000000000000',
         description:
-          'The item standard the contract follows (null when none) and the daily cost of a pin. Nothing is pinned.',
+          'The item standard the contract follows (null when none), its name (null when it has none or the chain cannot answer) and the daily cost of a pin. Nothing is pinned.',
         parameters: [
           { name: 'chainId', in: 'query', required: true, schema: { type: 'integer' } },
           { name: 'address', in: 'query', required: true, schema: { type: 'string' } },

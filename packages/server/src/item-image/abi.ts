@@ -69,3 +69,14 @@ export const CONTRACT_URI_ABI = [
     outputs: [{ name: '', type: 'string' }],
   },
 ] as const
+
+/** ERC-721 metadata `name() returns (string)`, the collection's name. A contract without it reverts. */
+export const CONTRACT_NAME_ABI = [
+  {
+    type: 'function',
+    name: 'name',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'string' }],
+  },
+] as const

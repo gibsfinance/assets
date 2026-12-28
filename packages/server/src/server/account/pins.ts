@@ -6,7 +6,7 @@
 import { Router, type Response } from 'express'
 import type { Chain } from 'viem'
 import { dailyContractCostMicroDollars } from '../../billing/charge'
-import { detectPinStandard, ChainUnavailable, findChain } from '../../billing/pin-chain'
+import { detectPinStandard, readContractName, ChainUnavailable, findChain } from '../../billing/pin-chain'
 import {
   createOwnedPin,
   createStandardCache,
@@ -52,6 +52,8 @@ export type AccountPinsRouterOptions = {
   releasePin: (key: OwnedContractKey) => Promise<boolean>
   findChain?: (chainId: number) => Promise<Chain | undefined>
   detectStandard?: (chainId: number, address: `0x${string}`) => Promise<string | null>
+  /** Reads the contract's name(); a null answer is a contract with no name. */
+  detectName?: (chainId: number, address: `0x${string}`) => Promise<string | null>
 }
 
 /** The raw values a pin request carries. */
@@ -98,6 +100,14 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
     ttlMs: STANDARD_CACHE_MS,
     read: (key) => readStandard(key.chainId, key.contract as `0x${string}`),
   })
+  const readName = options.detectName ?? readContractName
+  const detectNameCached = createStandardCache({
+    now: () => Date.now(),
+    ttlMs: STANDARD_CACHE_MS,
+    read: (key) => readName(key.chainId, key.contract as `0x${string}`),
+  })
+  /** The contract's name, or null: a chain that cannot answer must not fail the pin list or a preview. */
+  const nameOrNull = (key: ContractKey): Promise<string | null> => detectNameCached(key).catch(() => null)
   const dailyCost = () =>
     dailyContractCostMicroDollars({ slotMonthlyDollars: options.settings.slotMonthlyDollars, now: now() })
 
@@ -122,11 +132,13 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
       if (walletAddress === null) return
       const pins = await (await options.getPinStore()).listOwnedPins(walletAddress)
       const daily = dailyCost()
+      const names = await Promise.all(pins.map(nameOrNull))
       res.set('cache-control', 'no-store').json({
-        pins: pins.map((pin) => ({
+        pins: pins.map((pin, index) => ({
           chainId: pin.chainId,
           address: pin.contract,
           standard: pin.standard,
+          name: names[index],
           pinnedAt: pin.pinnedAt.toISOString(),
           itemsStored: pin.itemsStored,
           bytesStored: pin.bytesStored,
@@ -153,7 +165,9 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
       }
       const read = await readStandardOrUnavailable(res, key.key)
       if (read === null) return
-      res.set('cache-control', 'no-store').json({ standard: read.standard, dailyCostMicroDollars: dailyCost() })
+      res
+        .set('cache-control', 'no-store')
+        .json({ standard: read.standard, name: await nameOrNull(key.key), dailyCostMicroDollars: dailyCost() })
     }),
   )
 
@@ -215,6 +229,7 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
           chainId: key.key.chainId,
           address: key.key.contract,
           standard: attempt.standard,
+          name: await nameOrNull(key.key),
           pinnedAt: createdAt.toISOString(),
           itemsStored: pin?.itemsStored ?? 0,
           bytesStored: pin?.bytesStored ?? 0,

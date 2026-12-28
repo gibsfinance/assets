@@ -70,6 +70,7 @@ const buildApp = (
   options: {
     pins?: Parameters<typeof memoryPinStore>[0]
     standard?: () => Promise<string | null>
+    name?: () => Promise<string | null>
     limiter?: PinRateLimiter
     previewLimiter?: PinRateLimiter
     released?: ContractKey[]
@@ -97,6 +98,7 @@ const buildApp = (
       findChain: async (chainId) => (chainId === CHAIN_ID ? ({ id: CHAIN_ID } as Chain) : undefined),
       detectStandard: async (_chainId, address) =>
         options.standard ? options.standard() : address === ADDRESS ? 'erc721' : null,
+      detectName: async () => (options.name ? options.name() : 'Test Collection'),
     }),
   )
   return { app, billing, pins }
@@ -148,6 +150,7 @@ describe('GET /account/pins', () => {
         chainId: 1,
         address: ADDRESS,
         standard: 'erc721',
+        name: 'Test Collection',
         pinnedAt: NOW.toISOString(),
         itemsStored: 4,
         bytesStored: 900,
@@ -164,7 +167,7 @@ describe('GET /account/pins/preview', () => {
     const response = await request(app)
       .get(`/account/pins/preview?chainId=1&address=${ADDRESS.toUpperCase().replace('0X', '0x')}`)
       .set('cookie', await cookieFor(billing, WALLET))
-    expect(response.body).toEqual({ standard: 'erc721', dailyCostMicroDollars: 322_581 })
+    expect(response.body).toEqual({ standard: 'erc721', name: 'Test Collection', dailyCostMicroDollars: 322_581 })
     expect(pins.store.findPinOwner).toBeDefined()
   })
 
@@ -228,7 +231,7 @@ describe('GET /account/pins/preview', () => {
     const cookie = await cookieFor(billing, WALLET)
     await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
     const second = await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
-    expect(second.body).toEqual({ standard: 'erc721', dailyCostMicroDollars: 322_581 })
+    expect(second.body).toEqual({ standard: 'erc721', name: 'Test Collection', dailyCostMicroDollars: 322_581 })
     expect(standard).toHaveBeenCalledTimes(1)
   })
 
@@ -242,7 +245,7 @@ describe('GET /account/pins/preview', () => {
     const failed = await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
     expect(failed.status).toBe(503)
     const retried = await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
-    expect(retried.body).toEqual({ standard: 'erc721', dailyCostMicroDollars: 322_581 })
+    expect(retried.body).toEqual({ standard: 'erc721', name: 'Test Collection', dailyCostMicroDollars: 322_581 })
     expect(standard).toHaveBeenCalledTimes(2)
   })
 })
@@ -469,5 +472,52 @@ describe('GET /account/usage', () => {
     for (const days of ['0', '91', 'many']) {
       expect((await request(app).get(`/account/usage?days=${days}`).set('cookie', cookie)).status).toBe(400)
     }
+  })
+})
+
+describe('contract name on pins and previews', () => {
+  const pinned = { owners: { [`${CHAIN_ID}:${ADDRESS}`]: WALLET } }
+
+  it('names each pin in the list, read from the chain', async () => {
+    const { app, billing } = buildApp({ pins: pinned })
+    const response = await request(app)
+      .get('/account/pins')
+      .set('cookie', await cookieFor(billing, WALLET))
+    expect(response.body.pins[0].name).toBe('Test Collection')
+  })
+
+  it('names the contract in a preview and in the pin answer', async () => {
+    const { app, billing } = buildApp()
+    const cookie = await cookieFor(billing, WALLET)
+    const preview = await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
+    expect(preview.body.name).toBe('Test Collection')
+    await fund(billing, WALLET, 5_000_000)
+    const pin = await request(app).post('/account/pins').set('cookie', cookie).send({ chainId: 1, address: ADDRESS })
+    expect(pin.status).toBe(201)
+    expect(pin.body.name).toBe('Test Collection')
+  })
+
+  it('answers a null name for a contract with no name, and a null name when the chain cannot answer', async () => {
+    const none = buildApp({ pins: pinned, name: async () => null })
+    const noneResponse = await request(none.app)
+      .get('/account/pins')
+      .set('cookie', await cookieFor(none.billing, WALLET))
+    expect(noneResponse.body.pins[0].name).toBeNull()
+
+    const down = buildApp({ pins: pinned, name: () => Promise.reject(new ChainUnavailable('down')) })
+    const downResponse = await request(down.app)
+      .get('/account/pins')
+      .set('cookie', await cookieFor(down.billing, WALLET))
+    expect(downResponse.status).toBe(200)
+    expect(downResponse.body.pins[0].name).toBeNull()
+  })
+
+  it('reads the name once for repeated previews, from the cache', async () => {
+    const name = vi.fn(async () => 'Test Collection')
+    const { app, billing } = buildApp({ name })
+    const cookie = await cookieFor(billing, WALLET)
+    await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
+    await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
+    expect(name).toHaveBeenCalledTimes(1)
   })
 })

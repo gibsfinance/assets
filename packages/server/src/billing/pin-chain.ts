@@ -4,7 +4,7 @@
  * The reads use the item-image chain reader, so they share its time limit, gas cap and private-address guard.
  */
 import type { Chain } from 'viem'
-import { DECIMALS_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI, OWNER_OF_ABI } from '../item-image/abi'
+import { CONTRACT_NAME_ABI, DECIMALS_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI, OWNER_OF_ABI } from '../item-image/abi'
 import { createChainReader, type ContractReader } from '../item-image/chain-reader'
 import { detectItemStandard, type ItemStandard } from '../item-image/standards'
 
@@ -56,19 +56,50 @@ export const detectContractStandard = (read: ContractReader, address: `0x${strin
 }
 
 /**
+ * The reader for a configured chain, built on first use and kept for the next read.
+ *
+ * @param chainId The chain id.
+ * @returns The reader.
+ * @throws ChainUnavailable when the chain is not configured.
+ */
+const readerForChain = async (chainId: number): Promise<ContractReader> => {
+  const known = readers.get(chainId)
+  if (known !== undefined) return known
+  const chain = await findChain(chainId)
+  if (chain === undefined) throw new ChainUnavailable('chain is not configured')
+  const reader = createChainReader({ chain, timeoutMs: PIN_CHAIN_TIMEOUT_MS, gasCap: PIN_READ_GAS_CAP })
+  readers.set(chainId, reader)
+  return reader
+}
+
+/**
  * Detects the item standard of a contract on a configured chain.
  *
  * @param chainId The chain id; it must be configured (the caller checks with `findChain`).
  * @param address The contract address.
  * @returns The standard, or null when none is detected.
  */
-export const detectPinStandard = async (chainId: number, address: `0x${string}`): Promise<ItemStandard | null> => {
-  let reader = readers.get(chainId)
-  if (reader === undefined) {
-    const chain = await findChain(chainId)
-    if (chain === undefined) throw new ChainUnavailable('chain is not configured')
-    reader = createChainReader({ chain, timeoutMs: PIN_CHAIN_TIMEOUT_MS, gasCap: PIN_READ_GAS_CAP })
-    readers.set(chainId, reader)
-  }
-  return detectContractStandard(reader, address)
+export const detectPinStandard = async (chainId: number, address: `0x${string}`): Promise<ItemStandard | null> =>
+  detectContractStandard(await readerForChain(chainId), address)
+
+/**
+ * Reads a contract's `name()` on a configured chain. A refusal, or a result that is not text, is null.
+ *
+ * @param chainId The chain id; it must be configured.
+ * @param address The contract address.
+ * @returns The name, or null when the contract gives none.
+ * @throws ChainUnavailable when the chain cannot answer.
+ */
+export const readContractName = async (chainId: number, address: `0x${string}`): Promise<string | null> => {
+  const outcome = await (
+    await readerForChain(chainId)
+  )({
+    address,
+    abi: CONTRACT_NAME_ABI,
+    functionName: 'name',
+    args: [],
+  })
+  if (outcome.ok) return typeof outcome.value === 'string' ? outcome.value : null
+  if (outcome.reason === 'unavailable') throw new ChainUnavailable('chain read failed')
+  return null
 }
