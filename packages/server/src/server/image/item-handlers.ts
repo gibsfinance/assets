@@ -10,9 +10,10 @@ import { createConcurrencyGate, GATE_FULL } from './concurrency-gate'
 import { createRateLimiter } from './rate-limit'
 import { clientAddressOf } from './client-address'
 import { setImageSecurityHeaders } from './headers'
-import { sharedRemoteImages, sharedSanitizer } from './remote-image'
+import { createRemoteImageLoader, sharedSanitizer } from './remote-image'
 import { sanitizeWithPlace } from './sanitizer-pool'
 import { refuse } from './refusal'
+import { fetch as projectFetch } from '../../fetch'
 import { createChainReader, type ContractReader } from '../../item-image/chain-reader'
 import {
   createEmbeddedPictureCache,
@@ -45,6 +46,12 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/
 const itemLimiter = createRateLimiter({ perImageLimit: ITEM_PER_IMAGE_LIMIT, globalLimit: ITEM_GLOBAL_LIMIT })
 const callerLimiter = createRateLimiter({ perImageLimit: ITEM_PER_CALLER_LIMIT, globalLimit: ITEM_GLOBAL_LIMIT })
 const gate = createConcurrencyGate({ limit: ITEM_CONCURRENCY })
+
+/**
+ * Remote pictures of items. It has its own loader, because it fetches through the project fetch, which reads
+ * `ipfs://` addresses through the gateways. The shared loader's fetch does not, so those pictures never loaded.
+ */
+const itemRemoteImages = createRemoteImageLoader({ sanitizer: sharedSanitizer, fetchImpl: projectFetch as typeof fetch })
 
 /** Readers, one per chain, built on first use. */
 const readers = new Map<number, ContractReader>()
@@ -86,7 +93,7 @@ function answererFor(chainId: number, reader: ContractReader): (request: ItemIma
   const answer = createItemImageService({
     readContract: (_chainId, read) => reader(read),
     fetchText: (uri) => fetchMetadataText(uri),
-    loadRemote: (request) => sharedRemoteImages.load(request),
+    loadRemote: (request) => itemRemoteImages.load(request),
     embeddedPictures: sharedEmbeddedPictures,
     sanitizeEmbedded: (bytes, ext) =>
       sanitizeWithPlace(sharedSanitizer, { bytes, ext }).catch(() => ({

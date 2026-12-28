@@ -21,7 +21,7 @@ vi.mock('../../chains', () => ({
 vi.mock('../../item-image/chain-reader', () => ({ createChainReader: () => mocks.read }))
 vi.mock('./remote-image', () => ({
   REMOTE_IMAGE_SHED: mocks.shed,
-  sharedRemoteImages: { load: mocks.loaderLoad },
+  createRemoteImageLoader: () => ({ load: mocks.loaderLoad }),
   sharedSanitizer: {
     reserve: () => (mocks.placeFree.value ? { release: () => undefined } : null),
     run: mocks.sanitize,
