@@ -67,7 +67,7 @@ export const verifySignIn = async (input: {
     nonce: parsed.nonce,
     time: input.now,
   })
-  if (!fieldsValid || !input.chainIds.includes(parsed.chainId)) return { ok: false }
+  if (!fieldsValid || !input.chainIds.includes(Number(parsed.chainId))) return { ok: false }
   const signed = await isSignedBy({ address: parsed.address, message: input.message, signature: input.signature })
   if (!signed) return { ok: false }
   const consumed = await input.store.consumeNonce({ nonce: parsed.nonce, now: input.now })

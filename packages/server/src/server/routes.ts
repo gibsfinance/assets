@@ -5,6 +5,7 @@ import { router as listRouter } from './list'
 import { router as networksRouter } from './networks'
 import { createAccountRouter } from './account'
 import { getProductionBillingStore } from '../billing/postgres-store'
+import { createBillingRouter } from './billing'
 import { router as statsRouter } from './stats'
 import { router as githubRouter } from './github'
 import { router as submissionsRouter } from './submissions'
@@ -78,7 +79,15 @@ router.use(
   }),
 )
 
-// gib.show/stats
+// gib.show/billing: paid top-ups through x402
+router.use(
+  '/billing',
+  createBillingRouter({
+    getStore: getProductionBillingStore,
+    settings: config.billing,
+  }),
+)
+
 router.use('/stats', statsRouter)
 
 // GitHub OAuth token exchange proxy

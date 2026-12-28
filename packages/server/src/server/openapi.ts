@@ -776,6 +776,32 @@ export const openapi = {
         },
       },
     },
+    '/billing/top-up': {
+      post: {
+        tags: ['Account'],
+        summary: 'Top up account credit through x402',
+        'x-example': '/billing/top-up?amount=5',
+        description:
+          'Adds credit to the signed-in account. Without a payment the answer is 402 with the payment terms (PAYMENT-REQUIRED header). The wallet signs the payment and sends it again in the PAYMENT-SIGNATURE header; the facilitator settles it and one ledger row is written, unless that chain and transaction hash were already credited. The credit goes to the signed-in account, not to the paying wallet. Amounts are whole cents from 1 to 1000 dollars.',
+        parameters: [
+          {
+            name: 'amount',
+            in: 'query',
+            required: true,
+            description: 'Dollars to add, from 1 to 1000, with at most two decimal places.',
+            schema: { type: 'string' },
+          },
+        ],
+        responses: {
+          '200': { description: 'Payment settled. credited is false when this payment was already credited.' },
+          '400': { description: 'The amount is not acceptable.' },
+          '401': { description: 'No valid session. Refused before any payment is asked for.' },
+          '402': { description: 'Payment required, or the payment was refused or not settled.' },
+          '500': { description: 'The route has no price.' },
+          '503': { description: 'Billing is off, or the payment service cannot be reached.' },
+        },
+      },
+    },
     '/ipfs/{cid}': {
       get: {
         tags: ['Token Endpoints'],

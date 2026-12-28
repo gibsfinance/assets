@@ -37,6 +37,7 @@ const MOUNTS = [
   { prefix: '/list', file: 'list/index.ts' },
   { prefix: '/networks', file: 'networks/index.ts' },
   { prefix: '/account', file: 'account/index.ts' },
+  { prefix: '/billing', file: 'billing/index.ts' },
   { prefix: '/stats', file: 'stats/index.ts' },
   { prefix: '/api/github', file: 'github.ts' },
   { prefix: '/api/lists', file: 'submissions.ts' },
@@ -167,6 +168,6 @@ describe('openapi covers the routes the server actually registers', () => {
     const operations = [...documented.values()].reduce((total, methods) => total + methods.size, 0)
     // 32: the sprite stylesheet at /sprite/{providerKey}/{listKey}/sheet.css is the one added here.
     // 35: GET /stats/collection, the latest collection pass.
-    expect(operations).toBe(40)
+    expect(operations).toBe(41)
   })
 })
