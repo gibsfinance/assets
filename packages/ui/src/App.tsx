@@ -18,6 +18,7 @@ import NotFound from './lib/pages/NotFound'
 // are heavy and only needed on navigation, so they load as separate chunks.
 const Studio = lazy(loadStudio)
 const Docs = lazy(() => import('./lib/pages/Docs'))
+const Account = lazy(() => import('./lib/pages/Account'))
 
 /**
  * Every provider the page needs, in the order the browser render and the
@@ -48,6 +49,7 @@ export function AppRoutes() {
           <Route path="studio" element={<Studio />} />
           <Route path="wizard" element={<Navigate to="/studio" replace />} />
           <Route path="docs" element={<Docs />} />
+          <Route path="account" element={<Account />} />
           {/* Inside Layout on purpose: a visitor who mistyped an address keeps
               the header and can navigate out without editing the URL. */}
           <Route path="*" element={<NotFound />} />

@@ -10,12 +10,13 @@ export interface CopyButtonProps {
   text: string
   /** The label shown before the text is copied. */
   label: string
-  /** `primary` is the filled accent button; `secondary` is the outlined one. */
-  variant?: 'primary' | 'secondary'
+  /** `primary` is the filled accent button; `secondary` is the outlined one; `icon` is a quiet icon with a tooltip. */
+  variant?: 'primary' | 'secondary' | 'icon'
 }
 
 /**
- * A button that copies `text` to the clipboard and says "Copied!" for a moment.
+ * A button that copies `text` to the clipboard and says "Copied!" for a moment. The icon variant shows the same
+ * state as a check mark, with the label as its tooltip and accessible name.
  *
  * If the clipboard is refused (no permission, or the browser has no clipboard), the button
  * keeps its label and says nothing, because there is no copy to confirm.
@@ -36,6 +37,18 @@ export default function CopyButton({ text, label, variant = 'primary' }: CopyBut
       // Clipboard API not available — silently ignore
     }
   }, [text])
+
+  if (variant === 'icon')
+    return (
+      <button
+        type="button"
+        onClick={handleCopy}
+        aria-label={label}
+        title={copied ? 'Copied' : label}
+        className="inline-flex size-8 items-center justify-center rounded-md text-content-muted transition-colors hover:bg-surface-control hover:text-content-body">
+        <Icon icon={copied ? faCheck : faCopy} className="text-sm" />
+      </button>
+    )
 
   const baseClass =
     variant === 'primary'
