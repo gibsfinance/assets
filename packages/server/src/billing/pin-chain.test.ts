@@ -40,6 +40,15 @@ describe('detectContractStandard', () => {
     expect(await detectContractStandard(read, ADDRESS)).toBe('erc404')
   })
 
+  it('finds ERC-404 through token one tokenURI when ownerOf does not answer', async () => {
+    const read = vi.fn(async ({ functionName }: { functionName: string }): Promise<ContractReadOutcome> => {
+      if (functionName === 'decimals') return { ok: true, value: 18 }
+      if (functionName === 'tokenURI') return { ok: true, value: 'ipfs://token' }
+      return { ok: false, reason: 'reverted' }
+    })
+    expect(await detectContractStandard(read, ADDRESS)).toBe('erc404')
+  })
+
   it('treats a chain that cannot answer as unavailable, not as no standard', async () => {
     const read = vi.fn(async (): Promise<ContractReadOutcome> => ({ ok: false, reason: 'unavailable' }))
     await expect(detectContractStandard(read, ADDRESS)).rejects.toBeInstanceOf(ChainUnavailable)

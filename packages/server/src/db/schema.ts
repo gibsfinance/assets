@@ -1001,6 +1001,24 @@ export const usageDaily = pgTable(
 )
 
 /**
+ * One pinned contract's charge for one UTC day. The key is the account, the contract and the day, so a contract is
+ * charged at most once a day, whether its first day was charged when it was pinned or by the daily run.
+ */
+export const pinDailyCharge = pgTable(
+  'pin_daily_charge',
+  {
+    walletAddress: text('wallet_address')
+      .notNull()
+      .references(() => account.walletAddress),
+    chainId: integer('chain_id').notNull(),
+    contract: text().notNull(),
+    day: text().notNull(),
+    amountChargedMicroDollars: bigint('amount_charged_micro_dollars', { mode: 'number' }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.walletAddress, table.chainId, table.contract, table.day] })],
+)
+
+/**
  * A contract whose items are stored on their first request and never evicted. `owner_id` is empty until billing
  * has accounts to name; it has no foreign key yet.
  */

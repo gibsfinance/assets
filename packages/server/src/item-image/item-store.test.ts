@@ -26,6 +26,8 @@ const settings: ItemStoreSettings = {
   hotMaxItems: 10,
   hotMaxBytes: 1_000_000,
   pinnedMaxItems: 5,
+  slotItemCap: 10,
+  slotByteCap: 1_000_000,
   touchIntervalMs: 300_000,
 }
 
@@ -206,7 +208,7 @@ describe('reads of a stored item', () => {
 describe('pinned contracts', () => {
   it('stores a pinned contract picture on its first request, as pinned, and evicts nothing', async () => {
     const { item } = build()
-    harness.queueResult([{ contract: CONTRACT }])
+    harness.queueResult([{ ownerId: null }])
     harness.queueResult([{ count: 0 }])
     harness.queueResult([])
     await item.offer(request(3n), PICTURE)
@@ -218,7 +220,7 @@ describe('pinned contracts', () => {
 
   it('stores nothing for a pinned contract past the pinned bound, and proxies it instead', async () => {
     const { item } = build()
-    harness.queueResult([{ contract: CONTRACT }])
+    harness.queueResult([{ ownerId: null }])
     harness.queueResult([{ count: 5 }])
     await item.offer(request(3n), PICTURE)
     expect(queriesOf('insert')).toHaveLength(0)
@@ -308,7 +310,7 @@ describe('serving a stored picture', () => {
       now: () => 1,
       settings,
     })
-    harness.queueResult([{ contract: CONTRACT }])
+    harness.queueResult([{ ownerId: null }])
     harness.queueResult([{ count: 0 }])
     await expect(failing.offer(request(4n), PICTURE)).resolves.toBeUndefined()
   })
@@ -334,5 +336,70 @@ describe('itemStore', () => {
   it('builds one shared store from configuration', () => {
     expect(itemStore()).toBe(itemStore())
     expect(typeof itemStore().serveStored).toBe('function')
+  })
+})
+
+describe('owned pin slot caps', () => {
+  const OWNER = '0x00000000000000000000000000000000000000a1'
+  const usage = (count: number, bytes: string) => {
+    harness.queueResult([{ ownerId: OWNER }])
+    harness.queueResult([{ count: 0 }])
+    harness.queueResult([{ count, bytes }])
+  }
+
+  it('stores a picture for an owned pin that fits both caps', async () => {
+    const { item } = build()
+    usage(1, '10')
+    harness.queueResult([])
+    await item.offer(request(3n), PICTURE)
+    expect(queriesOf('insert')).toHaveLength(1)
+  })
+
+  it('refuses a picture for an owned pin already at its item cap', async () => {
+    const { item } = build({ slotItemCap: 2 })
+    usage(2, '10')
+    await item.offer(request(3n), PICTURE)
+    expect(queriesOf('insert')).toHaveLength(0)
+  })
+
+  it('refuses a picture for an owned pin whose bytes would pass its byte cap', async () => {
+    const { item } = build({ slotByteCap: 20 })
+    usage(1, '15')
+    await item.offer(request(3n), PICTURE)
+    expect(queriesOf('insert')).toHaveLength(0)
+  })
+
+  it('leaves an admin pin unaffected by the slot caps', async () => {
+    const { item } = build({ slotItemCap: 0, slotByteCap: 0 })
+    harness.queueResult([{ ownerId: null }])
+    harness.queueResult([{ count: 0 }])
+    harness.queueResult([])
+    await item.offer(request(3n), PICTURE)
+    expect(queriesOf('insert')).toHaveLength(1)
+  })
+})
+
+describe('releasing an owned pin', () => {
+  const OWNER = '0x00000000000000000000000000000000000000a1'
+  const OTHER = '0x00000000000000000000000000000000000000b2'
+
+  it('deletes the pin for its owner, demotes its pictures to hot, and reports released', async () => {
+    const { item } = build()
+    harness.queueResult([{ contract: CONTRACT }])
+    harness.queueResult([])
+    harness.queueResult([{ count: 0, bytes: '0' }])
+    expect(await item.releaseOwnedPin({ chainId: 1, contract: CONTRACT, ownerId: OWNER })).toBe(true)
+    const deletes = queriesOf('delete')
+    expect(sqlParams(argsOf(deletes[0], 'where') as never)).toEqual(expect.arrayContaining([CONTRACT, OWNER]))
+    expect(argsOf(queriesOf('update')[0], 'set')).toEqual({ reason: 'hot' })
+  })
+
+  it('deletes nothing and demotes nothing for another owner, and reports not released', async () => {
+    const { item } = build()
+    harness.queueResult([])
+    expect(await item.releaseOwnedPin({ chainId: 1, contract: CONTRACT, ownerId: OTHER })).toBe(false)
+    const deletes = queriesOf('delete')
+    expect(sqlParams(argsOf(deletes[0], 'where') as never)).toContain(OTHER)
+    expect(queriesOf('update')).toHaveLength(0)
   })
 })

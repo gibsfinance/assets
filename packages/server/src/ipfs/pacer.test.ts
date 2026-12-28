@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createPacer } from './pacer'
 
 /** A clock that only moves when the fake sleep is called, so the timing is exact. */
@@ -47,10 +47,21 @@ describe('createPacer', () => {
 
 describe('createPacer on the real clock', () => {
   it('waits on a timer and reads the system clock when neither is given', async () => {
-    const pacer = createPacer({ requestsPerMinute: 60_000 })
-    const started = Date.now()
-    await pacer.turn()
-    await pacer.turn()
-    expect(Date.now() - started).toBeGreaterThanOrEqual(0)
+    vi.useFakeTimers()
+    try {
+      const pacer = createPacer({ requestsPerMinute: 60 })
+      await pacer.turn()
+      let secondSent = false
+      const second = pacer.turn().then(() => {
+        secondSent = true
+      })
+      await vi.advanceTimersByTimeAsync(999)
+      expect(secondSent).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await second
+      expect(secondSent).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

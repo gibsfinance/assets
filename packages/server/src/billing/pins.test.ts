@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { chooseRowsWithinSlot, createStandardCache, fitsWithinSlot, type OwnedContractKey } from './pins'
 import {
   createOwnedPin,
   createPinRateLimiter,
@@ -38,7 +39,7 @@ const memoryPinStore = (initial: Record<string, string | null> = {}) => {
     insertOwnedPin: async (input) => {
       inserted.push(input)
       owners.set(`${input.chainId}:${input.contract}`, input.walletAddress)
-      return true
+      return 'created'
     },
   }
   return { store, owners, inserted }
@@ -79,62 +80,29 @@ describe('createOwnedPin', () => {
     const { store, inserted } = memoryPinStore()
     const outcome = await createOwnedPin({ ...base, store, detectStandard: async () => 'erc1155' })
     expect(outcome).toEqual({ outcome: 'created', standard: 'erc1155' })
-    expect(inserted).toEqual([{ ...KEY, walletAddress: WALLET, standard: 'erc1155', now: NOW }])
+    expect(inserted).toEqual([
+      { ...KEY, walletAddress: WALLET, standard: 'erc1155', now: NOW, dailyMicroDollars: 300_000 },
+    ])
+  })
+
+  it('reports insufficient-credit when the store finds the balance short under its lock', async () => {
+    const store: PinStore = {
+      findPinOwner: async () => undefined,
+      listOwnedPins: async () => [],
+      insertOwnedPin: async () => 'insufficient-credit',
+    }
+    const outcome = await createOwnedPin({ ...base, store, detectStandard: async () => 'erc721' })
+    expect(outcome).toEqual({ outcome: 'insufficient-credit' })
   })
 
   it('reports already-pinned when another request wrote the pin first', async () => {
     const store: PinStore = {
       findPinOwner: async () => undefined,
       listOwnedPins: async () => [],
-      insertOwnedPin: async () => false,
+      insertOwnedPin: async () => 'already-pinned',
     }
     const outcome = await createOwnedPin({ ...base, store, detectStandard: async () => 'erc721' })
     expect(outcome).toEqual({ outcome: 'already-pinned' })
-  })
-})
-
-describe('deleteOwnedPin', () => {
-  it('removes the account own pin and releases it', async () => {
-    const { store, owners } = memoryPinStore({ [`${KEY.chainId}:${KEY.contract}`]: WALLET })
-    const released: ContractKey[] = []
-    const outcome = await deleteOwnedPin({
-      store,
-      releasePin: async (key) => {
-        released.push(key)
-      },
-      key: KEY,
-      walletAddress: WALLET,
-    })
-    expect(outcome).toBe('deleted')
-    expect(released).toEqual([KEY])
-    expect(owners.size).toBe(1)
-  })
-
-  it("does not find another account's pin, and does not release it", async () => {
-    const { store } = memoryPinStore({ [`${KEY.chainId}:${KEY.contract}`]: OTHER })
-    let released = false
-    const outcome = await deleteOwnedPin({
-      store,
-      releasePin: async () => {
-        released = true
-      },
-      key: KEY,
-      walletAddress: WALLET,
-    })
-    expect(outcome).toBe('not-found')
-    expect(released).toBe(false)
-  })
-
-  it('does not find an owner-less pin (made by the admin command)', async () => {
-    const { store } = memoryPinStore({ [`${KEY.chainId}:${KEY.contract}`]: null })
-    const outcome = await deleteOwnedPin({ store, releasePin: async () => {}, key: KEY, walletAddress: WALLET })
-    expect(outcome).toBe('not-found')
-  })
-
-  it('does not find a contract that is not pinned', async () => {
-    const { store } = memoryPinStore()
-    const outcome = await deleteOwnedPin({ store, releasePin: async () => {}, key: KEY, walletAddress: WALLET })
-    expect(outcome).toBe('not-found')
   })
 })
 
@@ -196,5 +164,81 @@ describe('createPinRateLimiter', () => {
     expect(limiter.take(OTHER)).toBe(true)
     clock = 1000
     expect(limiter.take(WALLET)).toBe(true)
+  })
+})
+
+describe('deleteOwnedPin', () => {
+  it('removes the account own pin through one release, and reports deleted', async () => {
+    const released: OwnedContractKey[] = []
+    const outcome = await deleteOwnedPin({
+      releasePin: async (key) => {
+        released.push(key)
+        return true
+      },
+      key: KEY,
+      walletAddress: WALLET,
+    })
+    expect(outcome).toBe('deleted')
+    expect(released).toEqual([{ ...KEY, walletAddress: WALLET }])
+  })
+
+  it('reports not-found when the release deletes no row: another account, an owner-less pin, or no pin', async () => {
+    const outcome = await deleteOwnedPin({ releasePin: async () => false, key: KEY, walletAddress: OTHER })
+    expect(outcome).toBe('not-found')
+  })
+})
+
+describe('slot rules', () => {
+  const caps = { itemCap: 2, byteCap: 100 }
+
+  it('fits a picture only while one more item and its bytes stay under both caps', () => {
+    expect(fitsWithinSlot({ itemsStored: 1, bytesStored: 50 }, 50, caps)).toBe(true)
+    expect(fitsWithinSlot({ itemsStored: 2, bytesStored: 0 }, 1, caps)).toBe(false)
+    expect(fitsWithinSlot({ itemsStored: 0, bytesStored: 60 }, 41, caps)).toBe(false)
+  })
+
+  it('takes hot pictures most recent first, skips one that would pass a cap, and leaves the rest hot', () => {
+    const rows = [
+      { id: 'a', byteSize: 60 },
+      { id: 'b', byteSize: 50 },
+      { id: 'c', byteSize: 10 },
+    ]
+    expect(chooseRowsWithinSlot(rows, caps).map((row) => row.id)).toEqual(['a', 'c'])
+  })
+})
+
+describe('createStandardCache', () => {
+  it('reads the chain once while the answer is fresh, and again after it expires', async () => {
+    let at = 0
+    const reads: string[] = []
+    const cached = createStandardCache({
+      now: () => at,
+      ttlMs: 100,
+      read: async ({ contract }) => {
+        reads.push(contract)
+        return 'erc721'
+      },
+    })
+    expect(await cached(KEY)).toBe('erc721')
+    expect(await cached(KEY)).toBe('erc721')
+    expect(reads).toHaveLength(1)
+    at = 100
+    await cached(KEY)
+    expect(reads).toHaveLength(2)
+  })
+
+  it('does not remember a failed read', async () => {
+    let failing = true
+    const cached = createStandardCache({
+      now: () => 0,
+      ttlMs: 100,
+      read: async () => {
+        if (failing) throw new Error('chain down')
+        return null
+      },
+    })
+    await expect(cached(KEY)).rejects.toThrow('chain down')
+    failing = false
+    expect(await cached(KEY)).toBeNull()
   })
 })

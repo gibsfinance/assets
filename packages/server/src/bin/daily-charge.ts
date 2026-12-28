@@ -6,9 +6,8 @@
  */
 import config from '../../config'
 import { runDailyCharge } from '../billing/daily-charge'
-import { createPostgresPinStore, releaseProductionPin } from '../billing/pin-store'
+import { getProductionPinStore, releaseProductionPin } from '../billing/pin-store'
 import { getProductionBillingStore } from '../billing/postgres-store'
-import { getDrizzle } from '../db/drizzle'
 
 /**
  * Runs the daily charge against the production database.
@@ -18,7 +17,7 @@ import { getDrizzle } from '../db/drizzle'
 export const runDailyChargeForProduction = async ({ log }: { log: (line: string) => void }): Promise<void> => {
   try {
     const billing = await getProductionBillingStore()
-    const pins = createPostgresPinStore(getDrizzle())
+    const pins = await getProductionPinStore()
     const outcome = await runDailyCharge({
       store: {
         ...pins,

@@ -25,9 +25,18 @@ export type PinStore = {
   findPinOwner: (key: ContractKey) => Promise<string | null | undefined>
   /** The contracts one account pinned, oldest first. */
   listOwnedPins: (walletAddress: string) => Promise<OwnedPin[]>
-  /** Pins a contract for one account. False when the contract is already pinned by anyone. */
-  insertOwnedPin: (input: ContractKey & { walletAddress: string; standard: string; now: Date }) => Promise<boolean>
+  /**
+   * Pins a contract for one account and charges its first day. The store counts the account's pins and checks its
+   * balance in the same transaction that inserts the pin, under a lock on the account.
+   */
+  insertOwnedPin: (input: ContractKey & PinInsertInput) => Promise<PinInsertOutcome>
 }
+
+/** What `insertOwnedPin` writes: the account, the detected standard, the moment and one day's cost. */
+export type PinInsertInput = { walletAddress: string; standard: string; now: Date; dailyMicroDollars: number }
+
+/** What the store answers: pinned, already pinned by anyone, or the balance does not cover one more day. */
+export type PinInsertOutcome = 'created' | 'already-pinned' | 'insufficient-credit'
 
 /** Ways a pin request can end. */
 export type PinCreateOutcome =
@@ -37,9 +46,9 @@ export type PinCreateOutcome =
   | { outcome: 'insufficient-credit' }
 
 /**
- * Pins a contract for an account. The checks run in order: already pinned (409), balance covers one day (409),
- * then the item standard (422). The balance check comes before the chain read, so an unfunded request costs no
- * chain call.
+ * Pins a contract for an account. The checks run in order: already pinned (409), balance covers one day (409; an
+ * early refusal that costs no chain call), then the item standard (422). The store then checks the balance again,
+ * for one day per pin the account owns after this one, under a lock, so two parallel requests cannot both pass.
  *
  * @param input The store, the standard detection, the account, the balance and the daily cost of one contract.
  * @returns What happened.
@@ -65,32 +74,29 @@ export const createOwnedPin = async ({
   if (balanceMicroDollars < dailyMicroDollars) return { outcome: 'insufficient-credit' }
   const standard = await detectStandard(key)
   if (standard === null) return { outcome: 'not-a-token-contract' }
-  const inserted = await store.insertOwnedPin({ ...key, walletAddress, standard, now })
-  return inserted ? { outcome: 'created', standard } : { outcome: 'already-pinned' }
+  const outcome = await store.insertOwnedPin({ ...key, walletAddress, standard, now, dailyMicroDollars })
+  return outcome === 'created' ? { outcome, standard } : { outcome }
 }
 
+/** A pinned contract named by the account that owns it. */
+export type OwnedContractKey = ContractKey & { walletAddress: string }
+
 /**
- * Removes an account's own pin. A contract that another account or the owner pinned is not found here, so
- * one account cannot see or remove another's pin.
+ * Removes an account's own pin. One release answers whether a row was deleted, so a contract another account or the
+ * owner pinned is not found here, and one account cannot see or remove another's pin.
  *
- * @param input The store, the release that demotes the contract's items, the account and the contract.
+ * @param input The release that deletes the pin for its owner, the account and the contract.
  * @returns `deleted`, or `not-found` when this account does not own the pin.
  */
 export const deleteOwnedPin = async ({
-  store,
   releasePin,
   key,
   walletAddress,
 }: {
-  store: PinStore
-  releasePin: (key: ContractKey) => Promise<void>
+  releasePin: (key: OwnedContractKey) => Promise<boolean>
   key: ContractKey
   walletAddress: string
-}): Promise<'deleted' | 'not-found'> => {
-  if ((await store.findPinOwner(key)) !== walletAddress) return 'not-found'
-  await releasePin(key)
-  return 'deleted'
-}
+}): Promise<'deleted' | 'not-found'> => ((await releasePin({ ...key, walletAddress })) ? 'deleted' : 'not-found')
 
 /** One stored day of usage, as `usage_daily` keeps it. */
 export type UsageRow = {
@@ -191,5 +197,70 @@ export const createPinRateLimiter = ({
       current.count += 1
       return true
     },
+  }
+}
+
+/** The most items and bytes one owned pin's contract may store. From the billing settings. */
+export type SlotCaps = { itemCap: number; byteCap: number }
+
+/** What a contract's slot already stores. */
+export type SlotUsage = { itemsStored: number; bytesStored: number }
+
+/**
+ * Whether one more picture fits a slot: one more item, and its bytes, both under the caps.
+ *
+ * @param usage What the slot stores now, not counting the picture.
+ * @param addBytes The picture's size in bytes.
+ * @param caps The most items and bytes the slot may store.
+ * @returns True when the picture may be stored.
+ */
+export const fitsWithinSlot = (usage: SlotUsage, addBytes: number, caps: SlotCaps): boolean =>
+  usage.itemsStored + 1 <= caps.itemCap && usage.bytesStored + addBytes <= caps.byteCap
+
+/**
+ * The stored pictures a new pin takes over: most recently requested first, each one kept while both caps hold.
+ * A picture that does not fit stays hot and is evicted by the ordinary rule.
+ *
+ * @param rows The hot pictures, most recently requested first.
+ * @param caps The most items and bytes the slot may store.
+ * @returns The pictures to promote to pinned, in the order given.
+ */
+export const chooseRowsWithinSlot = <Row extends { byteSize: number }>(rows: readonly Row[], caps: SlotCaps): Row[] => {
+  const chosen: Row[] = []
+  let usage: SlotUsage = { itemsStored: 0, bytesStored: 0 }
+  for (const row of rows) {
+    if (!fitsWithinSlot(usage, row.byteSize, caps)) continue
+    chosen.push(row)
+    usage = { itemsStored: usage.itemsStored + 1, bytesStored: usage.bytesStored + row.byteSize }
+  }
+  return chosen
+}
+
+/**
+ * Remembers each contract's detected standard for `ttlMs`, so a preview and the pin that follows it, or repeated
+ * previews, do not repeat the chain read. A failed read throws and is not remembered.
+ * shortcut: an expired entry is replaced only when its contract is read again; add a sweep if previews reach many
+ * contracts.
+ *
+ * @param options The clock, how long an answer lasts in milliseconds, and the chain read.
+ * @returns A reader with the same answer as the chain read, served from memory while it is fresh.
+ */
+export const createStandardCache = ({
+  now,
+  ttlMs,
+  read,
+}: {
+  now: () => number
+  ttlMs: number
+  read: (key: ContractKey) => Promise<string | null>
+}): ((key: ContractKey) => Promise<string | null>) => {
+  const remembered = new Map<string, { standard: string | null; expiresAt: number }>()
+  return async (key) => {
+    const id = `${key.chainId}:${key.contract}`
+    const known = remembered.get(id)
+    if (known !== undefined && known.expiresAt > now()) return known.standard
+    const standard = await read(key)
+    remembered.set(id, { standard, expiresAt: now() + ttlMs })
+    return standard
   }
 }

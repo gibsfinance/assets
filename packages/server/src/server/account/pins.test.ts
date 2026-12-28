@@ -56,9 +56,9 @@ const memoryPinStore = (
               }
             }),
     insertOwnedPin: async ({ chainId, contract, walletAddress }) => {
-      if (options.insertResult === false) return false
+      if (options.insertResult === false) return 'already-pinned'
       owners.set(`${chainId}:${contract}`, walletAddress)
-      return true
+      return 'created'
     },
     listUsageDaily: async () => options.usage ?? [],
   }
@@ -71,6 +71,7 @@ const buildApp = (
     pins?: Parameters<typeof memoryPinStore>[0]
     standard?: () => Promise<string | null>
     limiter?: PinRateLimiter
+    previewLimiter?: PinRateLimiter
     released?: ContractKey[]
     balance?: number
   } = {},
@@ -86,8 +87,12 @@ const buildApp = (
       getPinStore: async () => pins.store,
       settings,
       rateLimiter: options.limiter ?? allowAll,
+      previewRateLimiter: options.previewLimiter ?? allowAll,
       releasePin: async (key) => {
+        // Like the store: the release deletes only a pin this account owns.
+        if ((await pins.store.findPinOwner(key)) !== key.walletAddress) return false
         options.released?.push(key)
+        return true
       },
       findChain: async (chainId) => (chainId === CHAIN_ID ? ({ id: CHAIN_ID } as Chain) : undefined),
       detectStandard: async (_chainId, address) =>
@@ -203,6 +208,42 @@ describe('GET /account/pins/preview', () => {
       .get(`/account/pins/preview?chainId=1&address=${ADDRESS}`)
       .set('cookie', await cookieFor(billing, WALLET))
     expect(response.status).toBe(500)
+  })
+
+  it('answers 429 with Retry-After before any chain read once the account is over its preview limit', async () => {
+    const standard = vi.fn(async () => 'erc721')
+    const { app, billing } = buildApp({ standard, previewLimiter: { take: () => false } })
+    const response = await request(app)
+      .get(`/account/pins/preview?chainId=1&address=${ADDRESS}`)
+      .set('cookie', await cookieFor(billing, WALLET))
+    expect(response.status).toBe(429)
+    expect(response.headers['retry-after']).toBe('60')
+    expect(response.headers['cache-control']).toBe('no-store')
+    expect(standard).not.toHaveBeenCalled()
+  })
+
+  it('reads the chain once for repeated previews of the same contract, from the standard cache', async () => {
+    const standard = vi.fn(async () => 'erc721')
+    const { app, billing } = buildApp({ standard })
+    const cookie = await cookieFor(billing, WALLET)
+    await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
+    const second = await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
+    expect(second.body).toEqual({ standard: 'erc721', dailyCostMicroDollars: 322_581 })
+    expect(standard).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not cache a failed chain read, so the next preview reads the chain again', async () => {
+    const standard = vi
+      .fn<() => Promise<string | null>>()
+      .mockRejectedValueOnce(new ChainUnavailable('down'))
+      .mockResolvedValueOnce('erc721')
+    const { app, billing } = buildApp({ standard })
+    const cookie = await cookieFor(billing, WALLET)
+    const failed = await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
+    expect(failed.status).toBe(503)
+    const retried = await request(app).get(`/account/pins/preview?chainId=1&address=${ADDRESS}`).set('cookie', cookie)
+    expect(retried.body).toEqual({ standard: 'erc721', dailyCostMicroDollars: 322_581 })
+    expect(standard).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -342,7 +383,7 @@ describe('DELETE /account/pins/:chainId/:address', () => {
       .delete(`/account/pins/1/${ADDRESS}`)
       .set('cookie', await cookieFor(billing, WALLET))
     expect(response.status).toBe(204)
-    expect(released).toEqual([{ chainId: 1, contract: ADDRESS }])
+    expect(released).toEqual([{ chainId: 1, contract: ADDRESS, walletAddress: WALLET }])
   })
 
   it("cannot see or remove another account's pin, or an owner-less pin", async () => {

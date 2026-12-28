@@ -9,10 +9,12 @@ import { dailyContractCostMicroDollars } from '../../billing/charge'
 import { detectPinStandard, ChainUnavailable, findChain } from '../../billing/pin-chain'
 import {
   createOwnedPin,
+  createStandardCache,
   deleteOwnedPin,
   usageDays,
   utcDayOffset,
   type ContractKey,
+  type OwnedContractKey,
   type PinRateLimiter,
   type PinStore,
   type UsageRow,
@@ -22,6 +24,8 @@ import type { BillingStore } from '../../billing/store'
 import { nextOnError } from '../utils'
 import { requireSignedInWallet } from './session-wallet'
 
+/** How long a detected standard is remembered, so previews and the pin after them skip the chain. */
+const STANDARD_CACHE_MS = 5 * 60 * 1000
 /** The most days the usage answer covers. */
 export const MAX_USAGE_DAYS = 90
 const DEFAULT_USAGE_DAYS = 30
@@ -40,8 +44,12 @@ export type AccountPinsRouterOptions = {
   getStore: () => Promise<BillingStore>
   getPinStore: () => Promise<AccountPinsStore>
   settings: Pick<BillingSettings, 'slotMonthlyDollars'>
+  /** Pin creation: the per-account limit. */
   rateLimiter: PinRateLimiter
-  releasePin: (key: ContractKey) => Promise<void>
+  /** Preview: its own per-account limit, so previews do not use up the pin budget. */
+  previewRateLimiter: PinRateLimiter
+  /** Releases one account's pin; true when that account owned it. */
+  releasePin: (key: OwnedContractKey) => Promise<boolean>
   findChain?: (chainId: number) => Promise<Chain | undefined>
   detectStandard?: (chainId: number, address: `0x${string}`) => Promise<string | null>
 }
@@ -84,7 +92,12 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
   const router = Router()
   const now = (): Date => new Date()
   const findConfiguredChain = options.findChain ?? findChain
-  const detectStandard = options.detectStandard ?? detectPinStandard
+  const readStandard = options.detectStandard ?? detectPinStandard
+  const detectStandard = createStandardCache({
+    now: () => Date.now(),
+    ttlMs: STANDARD_CACHE_MS,
+    read: (key) => readStandard(key.chainId, key.contract as `0x${string}`),
+  })
   const dailyCost = () =>
     dailyContractCostMicroDollars({ slotMonthlyDollars: options.settings.slotMonthlyDollars, now: now() })
 
@@ -94,7 +107,7 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
     key: ContractKey,
   ): Promise<{ standard: string | null } | null> => {
     try {
-      return { standard: await detectStandard(key.chainId, key.contract as `0x${string}`) }
+      return { standard: await detectStandard(key) }
     } catch (error) {
       if (!(error instanceof ChainUnavailable)) throw error
       res.status(503).set('cache-control', 'no-store').json({ error: 'chain unavailable' })
@@ -129,6 +142,10 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
     nextOnError(async (req, res) => {
       const walletAddress = await requireSignedInWallet(options.getStore, req.headers.cookie, res)
       if (walletAddress === null) return
+      if (!options.previewRateLimiter.take(walletAddress)) {
+        res.status(429).set('cache-control', 'no-store').set('retry-after', '60').json({ error: 'rate-limited' })
+        return
+      }
       const key = await readPinKey(req.query as PinKeyInput, findConfiguredChain)
       if (!key.ok) {
         res.status(400).set('cache-control', 'no-store').json({ error: key.error })
@@ -218,7 +235,6 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
         return
       }
       const outcome = await deleteOwnedPin({
-        store: await options.getPinStore(),
         releasePin: options.releasePin,
         key: key.key,
         walletAddress,

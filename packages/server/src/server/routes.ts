@@ -85,6 +85,8 @@ router.use(
 // gib.show/billing: paid top-ups through x402
 // Pinned contracts and usage. The pin rate limit is per signed-in account: 10 requests a minute.
 const pinRateLimiter = createPinRateLimiter({ now: Date.now, limit: 10, windowMs: 60_000 })
+// Previews read the chain too, so they have their own limit: 30 a minute per account.
+const previewRateLimiter = createPinRateLimiter({ now: Date.now, limit: 30, windowMs: 60_000 })
 router.use(
   '/account',
   createAccountPinsRouter({
@@ -92,6 +94,7 @@ router.use(
     getPinStore: getProductionPinStore,
     settings: config.billing,
     rateLimiter: pinRateLimiter,
+    previewRateLimiter,
     releasePin: releaseProductionPin,
   }),
 )

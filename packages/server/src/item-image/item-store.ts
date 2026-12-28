@@ -11,7 +11,7 @@
  *
  * Stored files are left in the image store when a row goes; `images gc` removes them once no row names them.
  */
-import { and, asc, eq, inArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne, or, sql } from 'drizzle-orm'
 import config from '../../config'
 import { getDrizzle, type DrizzleDB } from '../db/drizzle'
 import * as s from '../db/schema'
@@ -21,6 +21,7 @@ import type { ItemImageRequest } from './item-image'
 
 /** An item request with its token number. Collection pictures have none and are never stored. */
 export type StoredItemRequest = ItemImageRequest & { tokenNumber: bigint }
+import { fitsWithinSlot } from '../billing/pins'
 import { createRequestCounter } from './request-counter'
 
 /**
@@ -62,6 +63,10 @@ export interface ItemStoreSettings {
   /** Most bytes the hot pictures may hold together. Pinned pictures do not count. */
   hotMaxBytes: number
   pinnedMaxItems: number
+  /** Most items an owned pin's contract may store (billing `slotItemCap`). Admin pins have no slot. */
+  slotItemCap: number
+  /** Most bytes an owned pin's contract may store (billing `slotByteCap`). */
+  slotByteCap: number
   /** A stored item's last request time is written only when the stored value is older than this. */
   touchIntervalMs: number
 }
@@ -100,6 +105,11 @@ export interface ItemStore {
   pinContract: (target: ItemTarget & { note: string | null }) => Promise<void>
   /** Unpins a contract. Its items become hot, so the hot bound applies to them from now on. Returns the items demoted. */
   unpinContract: (target: ItemTarget) => Promise<number>
+  /**
+   * Releases a pin only when `ownerId` owns it. One statement deletes the pin, and its stored items become hot in the
+   * same transaction, only when a row was deleted. Returns true when this owner's pin was released.
+   */
+  releaseOwnedPin: (target: ItemTarget & { ownerId: string }) => Promise<boolean>
   listPinnedContracts: () => Promise<PinnedContract[]>
 }
 
@@ -188,13 +198,33 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
     return { count: row.count, bytes: Number(row.bytes) }
   }
 
-  const isPinned = async (chainId: number, contract: string): Promise<boolean> => {
-    const rows = await database
-      .select({ contract: s.itemPinnedContract.contract })
+  /** The owner of a pinned contract (null for an admin pin), or undefined when the contract is not pinned. */
+  const pinOwnerOf = async (chainId: number, contract: string): Promise<{ ownerId: string | null } | undefined> => {
+    const [row] = await database
+      .select({ ownerId: s.itemPinnedContract.ownerId })
       .from(s.itemPinnedContract)
       .where(and(eq(s.itemPinnedContract.chainId, chainId), eq(s.itemPinnedContract.contract, contract)))
       .limit(1)
-    return rows.length > 0
+    return row
+  }
+
+  /** Whether one more picture fits an owned pin's slot. The item's own row is not counted, since it is replaced. */
+  const fitsOwnedSlot = async (
+    request: StoredItemRequest,
+    contract: string,
+    picture: StoredPicture,
+  ): Promise<boolean> => {
+    const [row] = await database
+      .select({
+        count: sql<number>`count(*)::int`,
+        bytes: sql<string>`coalesce(sum(${s.itemImage.byteSize}), 0)::text`,
+      })
+      .from(s.itemImage)
+      .where(and(contractRows(request.chainId, contract), ne(s.itemImage.tokenNumber, request.tokenNumber.toString())))
+    return fitsWithinSlot({ itemsStored: row.count, bytesStored: Number(row.bytes) }, picture.bytes.byteLength, {
+      itemCap: settings.slotItemCap,
+      byteCap: settings.slotByteCap,
+    })
   }
 
   /** Writes the bytes to the image store, then the row that names them. A row that exists is updated to the new bytes. */
@@ -272,8 +302,11 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
 
   const storeOffered = async (request: StoredItemRequest, picture: StoredPicture): Promise<void> => {
     const contract = normalizeContract(request.address)
-    if (await isPinned(request.chainId, contract)) {
+    const pin = await pinOwnerOf(request.chainId, contract)
+    if (pin !== undefined) {
       if ((await countWithReason('pinned')) >= settings.pinnedMaxItems) return
+      // An owned pin stays within its slot; an admin pin has only the global bound.
+      if (pin.ownerId !== null && !(await fitsOwnedSlot(request, contract, picture))) return
       await writePicture(request, picture, 'pinned')
       return
     }
@@ -363,6 +396,30 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
       return demoted.length
     },
 
+    async releaseOwnedPin({ chainId, contract, ownerId }) {
+      const address = normalizeContract(contract)
+      const released = await database.transaction(async (tx) => {
+        const deleted = await tx
+          .delete(s.itemPinnedContract)
+          .where(
+            and(
+              eq(s.itemPinnedContract.chainId, chainId),
+              eq(s.itemPinnedContract.contract, address),
+              eq(s.itemPinnedContract.ownerId, ownerId),
+            ),
+          )
+          .returning({ contract: s.itemPinnedContract.contract })
+        if (deleted.length === 0) return false
+        await tx
+          .update(s.itemImage)
+          .set({ reason: 'hot' })
+          .where(and(contractRows(chainId, address), eq(s.itemImage.reason, 'pinned')))
+        return true
+      })
+      if (released) await evictHot()
+      return released
+    },
+
     async listPinnedContracts() {
       return database.select().from(s.itemPinnedContract).orderBy(s.itemPinnedContract.pinnedAt)
     },
@@ -387,6 +444,8 @@ export function itemStore(): ItemStore {
       hotMaxItems: config.itemHotMaxItems,
       hotMaxBytes: config.itemHotMaxBytes,
       pinnedMaxItems: config.itemPinnedMaxItems,
+      slotItemCap: config.billing.slotItemCap,
+      slotByteCap: config.billing.slotByteCap,
       touchIntervalMs: ITEM_TOUCH_INTERVAL_MS,
     },
   })

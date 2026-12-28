@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { runDailyCharge, type DailyChargeStore } from './daily-charge'
-import type { DailyChargeRow } from './pin-store'
+import type { PinDayCharge } from './pin-store'
 import type { OwnedPin } from './pins'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -33,19 +33,28 @@ const DAILY_MICRO = 322_581 // $10 over December's 31 days
 const memoryChargeStore = (initial: { balances: Record<string, number>; grace: Record<string, Date | null> }) => {
   const balances = new Map(Object.entries(initial.balances))
   const grace = new Map(Object.entries(initial.grace))
-  const charges: DailyChargeRow[] = []
+  const charges: PinDayCharge[] = []
   const graceWrites: (Date | null)[] = []
   const store: DailyChargeStore = {
     listAccountsWithPins: async () => [WALLET],
     listAccountsInGrace: async () =>
       [...grace.entries()].filter(([, started]) => started !== null).map(([wallet]) => wallet),
     listOwnedPins: async (wallet) => (wallet === WALLET ? [PIN_ONE, PIN_TWO] : []),
-    recordDailyCharge: async (row) => {
-      if (charges.some((existing) => existing.day === row.day && existing.walletAddress === row.walletAddress))
+    recordPinCharge: async (row) => {
+      if (
+        charges.some(
+          (existing) =>
+            existing.day === row.day &&
+            existing.walletAddress === row.walletAddress &&
+            existing.chainId === row.chainId &&
+            existing.contract === row.contract,
+        )
+      )
         return false
       charges.push(row)
       return true
     },
+    recordUsageSnapshot: async () => {},
     balanceMicroDollars: async (wallet) => balances.get(wallet) ?? 0,
     readGraceStartedAt: async (wallet) => grace.get(wallet) ?? null,
     writeGraceStartedAt: async (wallet, graceStartedAt) => {
@@ -65,6 +74,7 @@ describe('runDailyCharge', () => {
         store,
         releasePin: async (key) => {
           releases.push(key)
+          return true
         },
         slotMonthlyDollars: 10,
         graceDays: GRACE_DAYS,
@@ -72,27 +82,19 @@ describe('runDailyCharge', () => {
       })
 
     expect(await run(T0)).toEqual({ accountsCharged: 1, pinsReleased: 0 })
-    expect(charges).toEqual([
-      {
-        walletAddress: WALLET,
-        day: '2026-12-01',
-        contractsPinned: 2,
-        itemsStored: 5,
-        bytesStored: 150,
-        amountChargedMicroDollars: DAILY_MICRO * 2,
-        now: T0,
-      },
-    ])
+    expect(charges).toHaveLength(2)
+    expect(charges.map((charge) => charge.amountChargedMicroDollars)).toEqual([DAILY_MICRO, DAILY_MICRO])
+    expect(charges.every((charge) => charge.walletAddress === WALLET && charge.day === '2026-12-01')).toBe(true)
     // A second pass the same day charges nothing more.
     expect(await run(new Date(T0.getTime() + 6 * 60 * 60 * 1000))).toEqual({ accountsCharged: 0, pinsReleased: 0 })
-    expect(charges).toHaveLength(1)
+    expect(charges).toHaveLength(2)
     expect(releases).toEqual([])
   })
 
   it('starts grace when the balance is at or below zero, and does not write it again while it runs', async () => {
     const { store, graceWrites } = memoryChargeStore({ balances: {}, grace: {} })
     const run = (now: Date) =>
-      runDailyCharge({ store, releasePin: async () => {}, slotMonthlyDollars: 10, graceDays: GRACE_DAYS, now })
+      runDailyCharge({ store, releasePin: async () => true, slotMonthlyDollars: 10, graceDays: GRACE_DAYS, now })
 
     await run(T0)
     await run(new Date(T0.getTime() + DAY_MS))
@@ -106,6 +108,7 @@ describe('runDailyCharge', () => {
       store,
       releasePin: async (key) => {
         released.push(key)
+        return true
       },
       slotMonthlyDollars: 10,
       graceDays: GRACE_DAYS,
@@ -113,10 +116,22 @@ describe('runDailyCharge', () => {
     })
     expect(outcome).toEqual({ accountsCharged: 1, pinsReleased: 2 })
     expect(released).toEqual([
-      { chainId: 1, contract: '0x01' },
-      { chainId: 1, contract: '0x02' },
+      { walletAddress: WALLET, chainId: 1, contract: '0x01' },
+      { walletAddress: WALLET, chainId: 1, contract: '0x02' },
     ])
     expect(graceWrites).toEqual([])
+  })
+
+  it('does not count a pin the release refuses', async () => {
+    const { store } = memoryChargeStore({ balances: {}, grace: { [WALLET]: T0 } })
+    const outcome = await runDailyCharge({
+      store,
+      releasePin: async () => false,
+      slotMonthlyDollars: 10,
+      graceDays: GRACE_DAYS,
+      now: new Date(T0.getTime() + GRACE_DAYS * DAY_MS),
+    })
+    expect(outcome).toEqual({ accountsCharged: 1, pinsReleased: 0 })
   })
 
   it('clears grace when a top-up makes the balance positive, for an account that owns no pins', async () => {
@@ -126,7 +141,7 @@ describe('runDailyCharge', () => {
     })
     const outcome = await runDailyCharge({
       store,
-      releasePin: async () => {},
+      releasePin: async () => true,
       slotMonthlyDollars: 10,
       graceDays: GRACE_DAYS,
       now: T0,
