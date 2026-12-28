@@ -5,7 +5,7 @@ import TopUpForm from './TopUpForm'
 const meta = {
   title: 'Components/TopUpForm',
   component: TopUpForm,
-  args: { pending: false, error: null, notice: null, onSubmit: fn() },
+  args: { pending: false, error: null, notice: null, networkName: 'Base', onSubmit: fn() },
   decorators: [
     (Story) => (
       <div className="w-[32rem]">

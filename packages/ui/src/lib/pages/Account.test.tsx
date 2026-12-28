@@ -2,13 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Account from './Account'
-import { createPaymentFetch, injectedWallet, signInWithWallet } from '../account/wallet'
+import { createPaymentFetch, injectedWallet, signInWithWallet, switchWalletChain } from '../account/wallet'
 import { WalletMissingError } from '../account/account-api'
 
 vi.mock('../account/wallet', () => ({
   injectedWallet: vi.fn(),
   signInWithWallet: vi.fn(),
   createPaymentFetch: vi.fn(),
+  switchWalletChain: vi.fn(),
 }))
 
 const ACCOUNT = '0x1111111111111111111111111111111111111111'
@@ -51,6 +52,7 @@ const ledgerBody = () => ({
 const pinBody = () => ({
   chainId: 8453,
   address: CONTRACT,
+  name: null,
   standard: 'ERC-721',
   pinnedAt: new Date().toISOString(),
   itemsStored: 1234,
@@ -114,7 +116,7 @@ const signedInRoutes = (): Routes => ({
     slotItemCap: 10000,
     slotByteCap: 1000000000,
   }),
-  'GET /account/pins/preview': json(200, { standard: 'ERC-721', dailyCostMicroDollars: 300_000 }),
+  'GET /account/pins/preview': json(200, { name: null, standard: 'ERC-721', dailyCostMicroDollars: 300_000 }),
 })
 
 const renderPage = () => {
@@ -187,10 +189,10 @@ describe('Account page, signed in', () => {
     expect(await screen.findByText('0x11111111...111111')).toBeTruthy()
     expect(await screen.findByText('$12.50')).toBeTruthy()
     expect(screen.getByText('25 days')).toBeTruthy()
-    expect(screen.getByText('Base')).toBeTruthy()
+    expect(screen.getAllByText('Base').length).toBeGreaterThan(0)
     expect(screen.getByText('0x7e6E0F1d...e6F708')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Top up' })).toBeTruthy()
-    expect(screen.getByText('eip155:8453')).toBeTruthy()
+    expect(screen.getAllByText('Base')[0]).toBeTruthy()
   })
   it('shows the loading states while the account reads', async () => {
     stubRoutes({
@@ -342,6 +344,7 @@ describe('Account page, signed in', () => {
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Top up' }))
     expect(await screen.findByText('Credit added to your account.')).toBeTruthy()
+    expect(switchWalletChain).toHaveBeenCalledWith(wallet, 8453)
     vi.mocked(createPaymentFetch).mockResolvedValueOnce(paid(false) as unknown as typeof fetch)
     fireEvent.click(screen.getByRole('button', { name: 'Top up' }))
     expect(await screen.findByText('This payment was already credited to your account.')).toBeTruthy()

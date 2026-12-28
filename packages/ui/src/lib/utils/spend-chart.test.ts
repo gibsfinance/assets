@@ -16,6 +16,7 @@ describe('buildSpendChart', () => {
     expect(buildSpendChart([], { width: 100, height: 50 })).toEqual({
       bars: [],
       balancePath: '',
+      balanceAreaPath: '',
       peakSpendMicroDollars: 0,
       peakBalanceMicroDollars: 0,
     })
@@ -26,7 +27,8 @@ describe('buildSpendChart', () => {
       height: 50,
     })
     expect(chart.bars[0]).toMatchObject({ day: '2026-12-01', height: 0, y: 50 })
-    expect(chart.bars[1]).toMatchObject({ day: '2026-12-02', height: 50, y: 0 })
+    // Spend bars use the lowest fifth of the 50-unit chart, so the tallest is 10 high.
+    expect(chart.bars[1]).toMatchObject({ day: '2026-12-02', height: 10, y: 40 })
     expect(chart.balancePath).toBe('M25.00 50.00 L75.00 0.00')
     expect(chart.peakSpendMicroDollars).toBe(500_000)
     expect(chart.peakBalanceMicroDollars).toBe(10_000_000)

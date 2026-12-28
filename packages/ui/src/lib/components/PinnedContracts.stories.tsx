@@ -6,23 +6,25 @@ import PinnedContracts from './PinnedContracts'
 const pins: Pin[] = [
   {
     chainId: 1,
-    address: '0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D',
+    address: '0xED5AF388653567Af2F388E6224dC7C4b3241C544',
+    name: 'Azuki',
     standard: 'ERC-721',
     pinnedAt: '2026-12-01T10:00:00Z',
     itemsStored: 10_000,
     bytesStored: 1_250_000_000,
     lastInvalidatedAt: '2026-12-20T08:00:00Z',
-    dailyCostMicroDollars: 300_000,
+    dailyCostMicroDollars: 380_000,
   },
   {
-    chainId: 8453,
-    address: '0x7e6E0F1d8C54D2F9a6c8B0E5f2d1C3A4B5e6F708',
-    standard: 'ERC-1155',
+    chainId: 1,
+    address: '0xBd3531dA5CF5857e7CfAA92426877b022e312139',
+    name: 'Pudgy Penguins',
+    standard: 'ERC-721',
     pinnedAt: '2026-12-10T10:00:00Z',
-    itemsStored: 42,
-    bytesStored: 2_400_000,
+    itemsStored: 8_420,
+    bytesStored: 2_400_000_000,
     lastInvalidatedAt: null,
-    dailyCostMicroDollars: 200_000,
+    dailyCostMicroDollars: 210_000,
   },
 ]
 
@@ -53,14 +55,14 @@ const meta = {
 export default meta
 type Story = StoryObj<PinnedContractsProps>
 
-/** Two pinned contracts, one invalidated and one never invalidated. */
+/** Two named contracts, one invalidated and one never invalidated. */
 export const Ready: Story = {}
 
 /** No contract is pinned yet. */
 export const Empty: Story = { args: ready({ pins: [] }) }
 
 /** The first pin is being removed. */
-export const Removing: Story = { args: ready({ removingKey: '1:0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D' }) }
+export const Removing: Story = { args: ready({ removingKey: '1:0xED5AF388653567Af2F388E6224dC7C4b3241C544' }) }
 
 /** A removal was refused. */
 export const RemoveFailed: Story = { args: ready({ removeError: 'Your session expired. Sign in again.' }) }

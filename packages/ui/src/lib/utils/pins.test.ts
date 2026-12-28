@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contractAddressProblem, formatDayCount, isLowBalance, pinChainName } from './pins'
+import { contractAddressProblem, formatDayCount, isLowBalance, pinChainName, transactionExplorerUrl } from './pins'
 
 describe('pinChainName', () => {
   it('names a listed chain and falls back to its identifier', () => {
@@ -35,5 +35,12 @@ describe('formatDayCount', () => {
   it('uses the singular for one day', () => {
     expect(formatDayCount(1)).toBe('1 day')
     expect(formatDayCount(12)).toBe('12 days')
+  })
+})
+
+describe('transactionExplorerUrl', () => {
+  it('links the transaction on a known chain, and has no link for an unknown chain', () => {
+    expect(transactionExplorerUrl(8453, '0xabc')).toBe('https://basescan.org/tx/0xabc')
+    expect(transactionExplorerUrl(999, '0xabc')).toBeNull()
   })
 })

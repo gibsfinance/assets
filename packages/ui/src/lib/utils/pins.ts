@@ -1,19 +1,32 @@
 /**
  * @module utils/pins
- * Pure helpers for the pinned-contracts part of the account dashboard: the chains a contract can be pinned on,
- * address checks as the person types, and the warning threshold for the balance.
+ * Pure helpers for the pinned-contracts part of the account dashboard: chain names, block explorer links,
+ * the chains a contract can be pinned on, address checks as the person types, and the warning threshold for
+ * the balance.
  */
 
 /** A chain a contract can be pinned on. */
 export type PinChain = { chainId: number; name: string }
 
-/** The chains a contract can be pinned on. The payment network is one of them, so a pin needs no second chain. */
-export const PIN_CHAINS: readonly PinChain[] = [
-  { chainId: 1, name: 'Ethereum' },
-  { chainId: 8453, name: 'Base' },
-  { chainId: 84532, name: 'Base Sepolia' },
-  { chainId: 369, name: 'PulseChain' },
-]
+/** The display name of each chain the dashboard names, including chains a pin can name but the menu does not offer. */
+const CHAIN_NAMES: Readonly<Record<number, string>> = {
+  1: 'Ethereum',
+  10: 'Optimism',
+  369: 'PulseChain',
+  8453: 'Base',
+  42161: 'Arbitrum',
+  84532: 'Base Sepolia',
+}
+
+/** The transaction page on each chain's block explorer. The hash is appended to it. */
+const TRANSACTION_EXPLORERS: Readonly<Record<number, string>> = {
+  1: 'https://etherscan.io/tx/',
+  10: 'https://optimistic.etherscan.io/tx/',
+  369: 'https://scan.pulsechain.com/tx/',
+  8453: 'https://basescan.org/tx/',
+  42161: 'https://arbiscan.io/tx/',
+  84532: 'https://sepolia.basescan.org/tx/',
+}
 
 /** Below this many days of balance, the dashboard warns the person to top up. */
 export const LOW_BALANCE_DAYS = 7
@@ -25,8 +38,23 @@ const CONTRACT_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/
  * @param chainId - A chain identifier.
  * @returns The chain's name, or `Chain <id>` for a chain this list does not name.
  */
-export const pinChainName = (chainId: number): string =>
-  PIN_CHAINS.find((chain) => chain.chainId === chainId)?.name ?? `Chain ${chainId}`
+export const pinChainName = (chainId: number): string => CHAIN_NAMES[chainId] ?? `Chain ${chainId}`
+
+/** The chains a contract can be pinned on. The payment network is one of them, so a pin needs no second chain. */
+export const PIN_CHAINS: readonly PinChain[] = [1, 8453, 84532, 369].map((chainId) => ({
+  chainId,
+  name: pinChainName(chainId),
+}))
+
+/**
+ * @param chainId - The chain the transaction settled on.
+ * @param hash - The transaction hash.
+ * @returns The block explorer page for the transaction, or null when the chain has no known explorer.
+ */
+export const transactionExplorerUrl = (chainId: number, hash: string): string | null => {
+  const explorer = TRANSACTION_EXPLORERS[chainId]
+  return explorer === undefined ? null : `${explorer}${hash}`
+}
 
 /**
  * Says what is wrong with a contract address as it is typed. Empty input is not yet a problem.

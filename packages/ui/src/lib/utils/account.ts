@@ -8,6 +8,9 @@ import { RequestFailure, WalletMissingError, type LedgerRow } from '../account/a
 /** Micro-dollars in one dollar. USDC has six decimals, so the server counts in micro-dollars. */
 export const MICRO_DOLLARS_PER_DOLLAR = 1_000_000
 
+/** Micro-dollars in one cent. A cost under this rounds to zero at cent precision. */
+const MICRO_DOLLARS_PER_CENT = 10_000
+
 /** Smallest top-up in dollars that the server accepts. */
 export const TOP_UP_MIN_DOLLARS = 1
 
@@ -28,6 +31,15 @@ const DOLLAR_AMOUNT_PATTERN = /^\d+(\.\d{1,2})?$/
  */
 export const formatDollars = (microDollars: number): string =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(microDollars / MICRO_DOLLARS_PER_DOLLAR)
+
+/**
+ * Formats a cost, such as a daily pin cost, so a real cost never reads as zero.
+ *
+ * @param microDollars - The cost in micro-dollars.
+ * @returns `< $0.01` for a positive cost under one cent, otherwise the dollar amount.
+ */
+export const formatCost = (microDollars: number): string =>
+  microDollars > 0 && microDollars < MICRO_DOLLARS_PER_CENT ? '< $0.01' : formatDollars(microDollars)
 
 /**
  * Totals the charges (negative rows) made in the day before `nowMs`. Top-ups are not spending.

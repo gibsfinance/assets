@@ -6,6 +6,7 @@ import PinnedContracts, { type PinnedContractsProps } from './PinnedContracts'
 const pin: Pin = {
   chainId: 8453,
   address: '0x7e6E0F1d8C54D2F9a6c8B0E5f2d1C3A4B5e6F708',
+  name: null,
   standard: null,
   pinnedAt: '2026-12-10T10:00:00Z',
   itemsStored: 1234,
@@ -80,6 +81,11 @@ describe('PinnedContracts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     expect(screen.getByRole('button', { name: 'Stopping…' })).toHaveProperty('disabled', true)
     expect(screen.getByRole('button', { name: 'Keep pinning' })).toHaveProperty('disabled', true)
+  })
+  it('titles a named pin with its name and keeps the short address beneath it', () => {
+    render(<PinnedContracts {...ready({ pins: [{ ...pin, name: 'Azuki' }] })} />)
+    expect(screen.getByText('Azuki')).toBeTruthy()
+    expect(screen.getByText('0x7e6E0F1d...e6F708')).toBeTruthy()
   })
   it('shows a refused removal as an alert', () => {
     render(<PinnedContracts {...ready({ removeError: 'Try again.' })} />)

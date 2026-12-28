@@ -84,3 +84,14 @@ export const createPaymentFetch = async (ethereum: EIP1193Provider): Promise<typ
   const client = new x402Client().register('eip155:*', new ExactEvmScheme(signer))
   return wrapFetchWithPayment(globalThis.fetch, client)
 }
+
+/**
+ * Asks the wallet to switch to the chain the payment settles on, so the payment is not signed for the wrong one.
+ *
+ * @param ethereum - The wallet's provider.
+ * @param chainId - The chain to switch to, or undefined when billing does not say which one.
+ */
+export const switchWalletChain = async (ethereum: EIP1193Provider, chainId: number | undefined): Promise<void> => {
+  if (chainId === undefined) return
+  await ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: `0x${chainId.toString(16)}` }] })
+}

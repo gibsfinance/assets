@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Pin } from '../account/pins-api'
 import { getApiUrl } from '../utils'
 import { formatBytes, truncateAddress } from '../utils/formatting'
-import { formatDollars } from '../utils/account'
+import { formatCost } from '../utils/account'
 import { pinChainName, pinKey } from '../utils/pins'
 import CopyButton from './CopyButton'
 
@@ -21,13 +21,21 @@ export type PinnedContractsProps =
 /** Token numbers whose images preview each pin. Their images are fetched from the same route the public uses. */
 const PREVIEW_TOKEN_NUMBERS = [1, 2, 3] as const
 
-/** One preview image. A failed load shows a plain tile, never a broken-image icon. */
-function PreviewImage({ pin, tokenNumber }: { pin: Pin; tokenNumber: number }) {
+/** One item image of a contract. A failed load shows a plain tile, never a broken-image icon. */
+export function PreviewImage({
+  chainId,
+  address,
+  tokenNumber,
+}: {
+  chainId: number
+  address: string
+  tokenNumber: number
+}) {
   const [failed, setFailed] = useState(false)
   if (failed) return <span aria-hidden="true" className="size-14 rounded-md bg-surface-control" />
   return (
     <img
-      src={getApiUrl(`/image/${pin.chainId}/${pin.address}/${tokenNumber}`)}
+      src={getApiUrl(`/image/${chainId}/${address}/${tokenNumber}`)}
       alt=""
       loading="lazy"
       onError={() => setFailed(true)}
@@ -36,12 +44,12 @@ function PreviewImage({ pin, tokenNumber }: { pin: Pin; tokenNumber: number }) {
   )
 }
 
-/** One figure in a pin's row. */
+/** One figure in a pin's row. The label and the figure never wrap. */
 function Stat({ label, children }: { label: string; children: string }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <dt className="text-xs text-content-muted">{label}</dt>
-      <dd className="tabular-nums text-content-body">{children}</dd>
+      <dt className="whitespace-nowrap text-xs text-content-muted">{label}</dt>
+      <dd className="whitespace-nowrap tabular-nums text-content-body">{children}</dd>
     </div>
   )
 }
@@ -58,15 +66,21 @@ function PinRow({ pin, removing, onRemove }: { pin: Pin; removing: boolean; onRe
     <li className="flex flex-col gap-5 py-6 lg:flex-row lg:items-center lg:gap-8">
       <div className="flex gap-2" aria-hidden="true">
         {PREVIEW_TOKEN_NUMBERS.map((tokenNumber) => (
-          <PreviewImage key={tokenNumber} pin={pin} tokenNumber={tokenNumber} />
+          <PreviewImage key={tokenNumber} chainId={pin.chainId} address={pin.address} tokenNumber={tokenNumber} />
         ))}
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="text-sm text-content-muted">{pinChainName(pin.chainId)}</span>
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="font-mono text-content-strong">{short}</span>
-          <CopyButton text={pin.address} label="Copy address" />
+        <div className="flex items-center gap-2">
+          <span
+            className={
+              pin.name === null ? 'font-mono text-content-strong' : 'truncate font-medium text-content-strong'
+            }>
+            {pin.name ?? short}
+          </span>
+          <CopyButton variant="icon" text={pin.address} label="Copy address" />
         </div>
+        {pin.name !== null && <span className="font-mono text-sm text-content-muted">{short}</span>}
         <span className="text-sm text-content-muted">{pin.standard ?? 'Standard not recorded'}</span>
       </div>
       <dl className="grid flex-1 grid-cols-2 gap-x-8 gap-y-4 text-sm sm:grid-cols-4">
@@ -75,7 +89,7 @@ function PinRow({ pin, removing, onRemove }: { pin: Pin; removing: boolean; onRe
         <Stat label="Last invalidated">
           {pin.lastInvalidatedAt === null ? 'Never' : new Date(pin.lastInvalidatedAt).toLocaleDateString()}
         </Stat>
-        <Stat label="Cost">{`${formatDollars(pin.dailyCostMicroDollars)} a day`}</Stat>
+        <Stat label="Cost">{`${formatCost(pin.dailyCostMicroDollars)} a day`}</Stat>
       </dl>
       {confirming ? (
         <div className="flex flex-col gap-3 lg:w-64">

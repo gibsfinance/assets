@@ -19,6 +19,12 @@ describe('SignInPanel', () => {
     render(<SignInPanel pending error={null} onSignIn={() => undefined} />)
     expect(screen.getByRole('button', { name: 'Waiting for your wallet…' })).toHaveProperty('disabled', true)
   })
+  it('shows a plain tile, not a broken image, when a mosaic image fails to load', () => {
+    const { container } = render(<SignInPanel pending={false} error={null} onSignIn={vi.fn()} />)
+    const count = container.querySelectorAll('img').length
+    fireEvent.error(container.querySelector('img') as HTMLImageElement)
+    expect(container.querySelectorAll('img')).toHaveLength(count - 1)
+  })
   it('shows the refusal as an alert', () => {
     render(<SignInPanel pending={false} error="Try again." onSignIn={() => undefined} />)
     expect(screen.getByRole('alert')).toHaveProperty('textContent', expect.stringContaining('Try again.'))

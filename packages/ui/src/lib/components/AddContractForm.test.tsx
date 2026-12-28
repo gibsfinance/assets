@@ -49,9 +49,9 @@ describe('AddContractForm', () => {
         {...props({ preview: { status: 'ready', standard: 'ERC-721', dailyCostMicroDollars: 300_000 }, onSubmit })}
       />,
     )
-    expect(screen.getByText('ERC-721')).toBeTruthy()
-    expect(screen.getByText(/· \$0\.30 a day from your credit/)).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Contract address'), { target: { value: ADDRESS } })
+    expect(screen.getByText('ERC-721')).toBeTruthy()
+    expect(screen.getByText('$0.30 a day')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Pin for $0.30 a day' }))
     expect(onSubmit).toHaveBeenCalledWith({ chainId: 1, address: ADDRESS })
   })

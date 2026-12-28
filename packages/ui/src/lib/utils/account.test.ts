@@ -3,6 +3,7 @@ import { RequestFailure, WalletMissingError, type LedgerRow } from '../account/a
 import {
   daysRemaining,
   describeAccountError,
+  formatCost,
   formatDollars,
   parseTopUpDollars,
   spentLastDayMicroDollars,
@@ -82,5 +83,15 @@ describe('describeAccountError', () => {
   it('falls back to a generic line for any other failure', () => {
     expect(describeAccountError(new RequestFailure(500))).toBe('Something went wrong. Try again.')
     expect(describeAccountError(new Error('boom'))).toBe('Something went wrong. Try again.')
+  })
+})
+
+describe('formatCost', () => {
+  it('shows a positive cost under one cent as a floor, so a real cost never reads as zero', () => {
+    expect(formatCost(4_000)).toBe('< $0.01')
+  })
+  it('shows a cost of a cent or more in dollars, and a free cost as $0.00', () => {
+    expect(formatCost(10_000)).toBe('$0.01')
+    expect(formatCost(0)).toBe('$0.00')
   })
 })

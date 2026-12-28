@@ -28,7 +28,7 @@ import {
   type PinPreview,
   type UsageDay,
 } from '../account/pins-api'
-import { createPaymentFetch, injectedWallet, signInWithWallet } from '../account/wallet'
+import { createPaymentFetch, injectedWallet, signInWithWallet, switchWalletChain } from '../account/wallet'
 import { describeAccountError } from '../utils/account'
 import { pinKey } from '../utils/pins'
 import { truncateAddress } from '../utils/formatting'
@@ -87,6 +87,7 @@ const topUpNotice = (outcome: TopUpOutcome | undefined): string | null => {
 type TopUpSectionProps = {
   billing: UseQueryResult<BillingStatus>
   billingOff: boolean
+  networkName: string | null
   pending: boolean
   error: string | null
   notice: string | null
@@ -105,7 +106,15 @@ function TopUpSection(props: TopUpSectionProps) {
   if (props.billing.data?.enabled === false || props.billingOff) {
     return <p className="text-content-subtle">Billing is not enabled on this server.</p>
   }
-  return <TopUpForm pending={props.pending} error={props.error} notice={props.notice} onSubmit={props.onSubmit} />
+  return (
+    <TopUpForm
+      pending={props.pending}
+      error={props.error}
+      notice={props.notice}
+      networkName={props.networkName}
+      onSubmit={props.onSubmit}
+    />
+  )
 }
 
 /** Maps the pinned-contracts query and the removal in progress to the list's props. */
@@ -165,6 +174,7 @@ export default function Account() {
     mutationFn: async (dollars: number) => {
       const ethereum = injectedWallet()
       if (ethereum === undefined) throw new WalletMissingError('no wallet is installed')
+      await switchWalletChain(ethereum, billing.data?.network.chainId)
       return requestTopUp(await createPaymentFetch(ethereum), dollars)
     },
     onSuccess: refreshAccount,
@@ -186,7 +196,7 @@ export default function Account() {
   }
 
   return (
-    <main className="mx-auto flex max-w-6xl flex-col gap-16 px-6 py-12">
+    <main className="mx-auto flex max-w-6xl flex-col gap-20 px-6 py-12 md:py-16">
       {session.isPending && <p className="text-content-subtle">Checking your session…</p>}
       {session.isError && (
         <p role="alert" className="text-danger-strong">
@@ -232,6 +242,7 @@ export default function Account() {
             <TopUpSection
               billing={billing}
               billingOff={topUp.data?.kind === 'billing-off'}
+              networkName={billing.data?.network.name ?? null}
               pending={topUp.isPending}
               error={topUp.isError ? describeAccountError(topUp.error) : null}
               notice={topUpNotice(topUp.data)}

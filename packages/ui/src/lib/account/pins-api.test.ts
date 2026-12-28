@@ -38,9 +38,13 @@ describe('pins-api', () => {
     expect(await fetchBillingStatus()).toMatchObject({ enabled: false })
   })
   it('sends the chain and address for a preview', async () => {
-    const fetchMock = answer(200, { standard: 'ERC-721', dailyCostMicroDollars: 300_000 })
+    const fetchMock = answer(200, { name: 'Azuki', standard: 'ERC-721', dailyCostMicroDollars: 300_000 })
     vi.stubGlobal('fetch', fetchMock)
-    expect(await fetchPinPreview(1, ADDRESS)).toEqual({ standard: 'ERC-721', dailyCostMicroDollars: 300_000 })
+    expect(await fetchPinPreview(1, ADDRESS)).toEqual({
+      name: 'Azuki',
+      standard: 'ERC-721',
+      dailyCostMicroDollars: 300_000,
+    })
     expect(String(fetchMock.mock.calls[0][0])).toContain(`/account/pins/preview?chainId=1&address=${ADDRESS}`)
   })
   it('returns the new pin when the server accepts it', async () => {

@@ -363,3 +363,11 @@ body {
     transform: none;
   }
 }
+@keyframes mosaic-drift {
+  from {
+    transform: translateY(-6%);
+  }
+  to {
+    transform: translateY(6%);
+  }
+}

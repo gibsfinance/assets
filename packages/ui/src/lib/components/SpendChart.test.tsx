@@ -31,9 +31,10 @@ describe('SpendChart', () => {
   it('names both peaks and the first and last day in the chart and its legend', () => {
     const { container } = render(<SpendChart days={days} />)
     expect(screen.getByRole('img').getAttribute('aria-label')).toBe(
-      'Spend and balance over 2 days. Peak spend $0.50 in a day. Peak balance $10.00.',
+      'Balance and spend over 2 days. Peak balance $10.00. Peak spend $0.50 in a day.',
     )
-    expect(screen.getByText('Spend a day, peak $0.50')).toBeTruthy()
+    expect(screen.getByText('Balance from $0, peak $10.00')).toBeTruthy()
+    expect(screen.getByText('Spend a day from $0, peak $0.50')).toBeTruthy()
     expect(screen.getByText('Dec 26 to Dec 27')).toBeTruthy()
     expect(container.querySelectorAll('rect')).toHaveLength(2)
     expect(container.querySelector('path')).not.toBeNull()

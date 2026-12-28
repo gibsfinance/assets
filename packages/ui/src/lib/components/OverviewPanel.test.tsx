@@ -34,7 +34,7 @@ describe('OverviewPanel', () => {
     expect(screen.getByText('$12.50')).toBeTruthy()
     expect(screen.getByText('25 days')).toBeTruthy()
     expect(screen.getByText('$0.50 a day')).toBeTruthy()
-    expect(screen.getByRole('img', { name: /Spend and balance over 1 day/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /Balance and spend over 1 day/ })).toBeTruthy()
     expect(screen.queryByRole('status')).toBeNull()
   })
   it('warns in text when fewer than seven days are left', () => {

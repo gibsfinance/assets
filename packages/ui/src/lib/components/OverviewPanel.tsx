@@ -1,4 +1,5 @@
-import { daysRemaining, formatDollars } from '../utils/account'
+import { useCountUp } from '../hooks/useCountUp'
+import { daysRemaining, formatCost, formatDollars } from '../utils/account'
 import { formatDayCount, isLowBalance, LOW_BALANCE_DAYS } from '../utils/pins'
 import type { UsageDay } from '../account/pins-api'
 import SpendChart from './SpendChart'
@@ -14,19 +15,26 @@ export type OverviewPanelProps =
       usageDays: readonly UsageDay[]
     }
 
-/** A label above one figure, with the figure beside it on wide screens. */
+/** A label above one figure. The label and the figure never wrap. */
 function Figure({ label, children }: { label: string; children: string }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-sm text-content-muted">{label}</span>
-      <span className="font-heading text-2xl font-semibold tabular-nums text-content-strong">{children}</span>
+      <dt className="whitespace-nowrap text-sm text-content-muted">{label}</dt>
+      <dd className="whitespace-nowrap font-heading text-2xl font-semibold tabular-nums text-content-strong">
+        {children}
+      </dd>
     </div>
   )
 }
 
+/** The balance, counting from its last value to a new one when a top-up or a charge changes it. */
+function CountingBalance({ microDollars }: { microDollars: number }) {
+  return <>{formatDollars(useCountUp(microDollars))}</>
+}
+
 /**
- * The balance, how long it lasts at the daily cost of the pinned contracts, and the spend and balance over
- * the last 30 days. Under `LOW_BALANCE_DAYS` the panel says so in the warning colour, as text.
+ * The hero of the account: the balance, how long it lasts at the daily cost of the pinned contracts, and the
+ * balance and spend over the last 30 days. Under `LOW_BALANCE_DAYS` the panel says so in the warning colour, as text.
  *
  * @param props - The overview's state.
  */
@@ -42,19 +50,24 @@ export default function OverviewPanel(props: OverviewPanelProps) {
   const wholeDays = days === null ? null : Math.floor(days)
   const low = isLowBalance(days)
   return (
-    <section className="flex flex-col gap-8">
+    <section
+      aria-labelledby="overview-heading"
+      className="flex flex-col gap-8 rounded-2xl border border-border-subtle bg-surface-raised p-6 md:p-8">
+      <h2 id="overview-heading" className="sr-only">
+        Overview
+      </h2>
       <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-6">
         <div className="flex flex-col gap-1">
-          <span className="text-sm text-content-muted">Balance</span>
-          <span className="font-heading text-6xl font-semibold tabular-nums tracking-tight text-content-strong">
-            {formatDollars(props.balanceMicroDollars)}
+          <span className="whitespace-nowrap text-sm text-content-muted">Balance</span>
+          <span className="font-heading text-5xl font-semibold tabular-nums tracking-tight text-content-strong md:text-6xl">
+            <CountingBalance microDollars={props.balanceMicroDollars} />
           </span>
         </div>
         <dl className="flex flex-wrap gap-x-10 gap-y-4">
           <Figure label="Days left at this rate">
             {wholeDays === null ? 'No pins yet' : formatDayCount(wholeDays)}
           </Figure>
-          <Figure label="Daily cost of pins">{`${formatDollars(props.dailyCostMicroDollars)} a day`}</Figure>
+          <Figure label="Daily cost of pins">{`${formatCost(props.dailyCostMicroDollars)} a day`}</Figure>
         </dl>
       </div>
       {low && (

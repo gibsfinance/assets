@@ -9,6 +9,8 @@ import { readJson, RequestFailure, send } from './account-api'
 export type Pin = {
   chainId: number
   address: string
+  /** The contract's name when the server knows it, otherwise null. */
+  name: string | null
   standard: string | null
   pinnedAt: string
   itemsStored: number
@@ -38,7 +40,7 @@ export type BillingStatus = {
 }
 
 /** What adding a contract would cost and whether it is a token contract, before the person confirms. */
-export type PinPreview = { standard: string | null; dailyCostMicroDollars: number }
+export type PinPreview = { name: string | null; standard: string | null; dailyCostMicroDollars: number }
 
 /** The outcome of adding a contract. Each refusal names its reason so the form can explain it. */
 export type AddPinResult = { kind: 'added'; pin: Pin } | { kind: 'already-pinned' } | { kind: 'not-a-token-contract' }
