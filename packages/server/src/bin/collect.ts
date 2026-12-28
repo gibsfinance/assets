@@ -9,6 +9,7 @@ import { applySharpLimits } from '../sharp-limits'
 import { initializeImageStore } from '../image-store'
 import { isRefreshEnabled, refreshSubmodulesForProviders } from '../submodule-refresh'
 import { publishAfterCollection } from '../ipfs/after-collection'
+import { invalidateStoredItemsAfterCollection } from '../item-image/invalidation-pass'
 import { publishImagesWithSettings, publishListsWithSettings, publishingLock } from './ipfs-publishers'
 import { insertCollectPass } from '../db/collect-pass'
 import { persistGatewayScores, restoreGatewayScores } from '../db/gateway-scores'
@@ -55,6 +56,8 @@ async function runCollect() {
     await restoreGatewayScores(gatewayScores, { log: console.log })
     await db.purgeExpiredCache().catch(_.noop)
     passResult = await collect.main(providerList, logger, concurrency)
+    // Forgets item pictures the chains' events made stale. It never throws, so it cannot fail the pass.
+    await invalidateStoredItemsAfterCollection()
     // Publishing never throws; a failure is logged and the next pass runs as usual.
     ipfs = await publishAfterCollection({
       environment: process.env,

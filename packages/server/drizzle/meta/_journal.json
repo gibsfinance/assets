@@ -218,6 +218,13 @@
       "when": 1798420067152,
       "tag": "0030_item_image_store",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798421200027,
+      "tag": "0033_item_event_progress",
+      "breakpoints": true
     }
   ]
 }

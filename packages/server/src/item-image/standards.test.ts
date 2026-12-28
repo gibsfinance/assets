@@ -50,7 +50,11 @@ describe('detectItemStandard', () => {
   })
 
   it('detects nothing when the contract answers true to the invalid id', async () => {
-    const everything = { supportsInterface: async () => true, hasDecimals: async () => true }
+    const everything = {
+      supportsInterface: async () => true,
+      hasDecimals: async () => true,
+      hasTokenOneBehaviour: async () => false,
+    }
     expect(await detectItemStandard(everything)).toBeNull()
   })
 
@@ -64,7 +68,7 @@ describe('detectItemStandard', () => {
       asked.push(id)
       return id === INTERFACE_IDS.erc165 || id === INTERFACE_IDS.erc721
     }
-    await detectItemStandard({ supportsInterface: recording, hasDecimals: async () => false })
+    await detectItemStandard({ supportsInterface: recording, hasDecimals: async () => false, hasTokenOneBehaviour: async () => false })
     expect(asked).toEqual([INTERFACE_IDS.erc165, INTERFACE_IDS.invalid, INTERFACE_IDS.erc721])
   })
 
@@ -76,6 +80,7 @@ describe('detectItemStandard', () => {
         asked = true
         return true
       },
+      hasTokenOneBehaviour: async () => false,
     }
     await detectItemStandard(probes)
     expect(asked).toBe(false)
