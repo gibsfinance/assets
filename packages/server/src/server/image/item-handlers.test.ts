@@ -50,6 +50,9 @@ vi.mock('./concurrency-gate', async (importOriginal) => {
   }
 })
 
+const storeMocks = vi.hoisted(() => ({ serveStored: vi.fn(), offer: vi.fn() }))
+vi.mock('../../item-image/item-store', () => ({ itemStore: () => storeMocks }))
+
 const ADDRESS = '0x0000000000000000000000000000000000000abc'
 /** Its standard is detected once per process, so a test that wants "no standard" uses its own address. */
 const OTHER_ADDRESS = '0x0000000000000000000000000000000000000def'
@@ -128,6 +131,8 @@ beforeEach(() => {
   mocks.sanitize.mockClear()
   mocks.gateFull.value = false
   mocks.placeFree.value = true
+  storeMocks.serveStored.mockReset().mockResolvedValue(null)
+  storeMocks.offer.mockReset().mockResolvedValue(undefined)
 })
 
 describe('getItemImage', () => {
@@ -249,5 +254,44 @@ describe('item picture loader caps', () => {
     expect(loaderOptionsSeen).toContainEqual(
       expect.objectContaining({ maxBytes: 8 * 1024 * 1024, vectorMaxBytes: 512 * 1024 }),
     )
+  })
+})
+
+describe('getItemImage with stored pictures', () => {
+  it('sends a stored picture without asking the chain or the metadata', async () => {
+    storeMocks.serveStored.mockResolvedValueOnce({ mediaType: 'image/png', bytes: PNG_BYTES })
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '5' })
+    expect(res.statusCode).toBe(200)
+    expect(res.getHeader('content-type')).toBe('image/png')
+    expect(res.getHeader('cache-control')).toBe('public, max-age=300')
+    expect(res.body).toEqual(PNG_BYTES)
+    expect(mocks.read).not.toHaveBeenCalled()
+    expect(storeMocks.offer).not.toHaveBeenCalled()
+  })
+
+  it('offers a proxied picture to the store, and sends it', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '12' })
+    expect(res.statusCode).toBe(200)
+    expect(storeMocks.offer).toHaveBeenCalledWith(expect.objectContaining({ chainId: 1, tokenNumber: 12n }), {
+      kind: 'image',
+      mediaType: 'image/svg+xml',
+      bytes: Buffer.from('<svg/>'),
+    })
+  })
+
+  it('never stores or looks up a collection picture, which has no token number', async () => {
+    contractAnswers({ standard: 'erc721', tokenUri: svgDocument })
+    const { res } = await run({ chainId: 'eip155-1', address: ADDRESS })
+    expect(res.statusCode).toBe(200)
+    expect(storeMocks.serveStored).not.toHaveBeenCalled()
+    expect(storeMocks.offer).not.toHaveBeenCalled()
+  })
+
+  it('does not offer an answer that is not a picture', async () => {
+    contractAnswers({ standard: null, tokenUri: undefined })
+    const { res } = await run({ chainId: 'eip155-1', address: OTHER_ADDRESS, tokenNumber: '1' })
+    expect(res.statusCode).toBe(404)
+    expect(storeMocks.offer).not.toHaveBeenCalled()
   })
 })

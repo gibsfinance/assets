@@ -23,6 +23,7 @@ import {
   type ItemImageRequest,
 } from '../../item-image/item-image'
 import { fetchMetadataText } from '../../item-image/item-metadata'
+import { itemStore, type StoredPicture } from '../../item-image/item-store'
 import { parseTokenNumber } from '../../item-image/token-number'
 
 /** Time one chain call may take, per RPC address, in milliseconds. */
@@ -188,6 +189,19 @@ function setCollectionAttribution(res: Response, request: ParsedItemRequest): vo
   for (const [name, value] of Object.entries(headers)) res.set(name, value)
 }
 
+/**
+ * Send a picture with the image security headers and a short lifetime, so a later invalidation reaches callers
+ * within minutes.
+ *
+ * @param res The response.
+ * @param picture The picture, sanitized.
+ */
+function sendItemPicture(res: Response, picture: StoredPicture): void {
+  setImageSecurityHeaders(res)
+  res.setHeader('Cache-Control', 'public, max-age=300')
+  res.type(picture.mediaType).send(picture.bytes)
+}
+
 /** Send an answer that is not a picture. Unavailable answers are not kept by a cache. */
 function sendNotPicture(res: Response, answer: Exclude<ItemImageAnswer, { kind: 'image' }>): void {
   if (answer.kind === 'unavailable') {
@@ -224,6 +238,12 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
     res.status(404).json({ error: 'unsupported-chain' })
     return
   }
+  const stored =
+    parsed.tokenNumber === null ? null : await itemStore().serveStored({ ...parsed, tokenNumber: parsed.tokenNumber })
+  if (stored) {
+    sendItemPicture(res, stored)
+    return
+  }
   const refusal = budgetRefusal(parsed)
   if (refusal) {
     refuse(res, refusal)
@@ -238,8 +258,12 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
     sendNotPicture(res, answer)
     return
   }
-  setImageSecurityHeaders(res)
-  res.setHeader('Cache-Control', 'public, max-age=300')
-  if (parsed.tokenNumber === null) setCollectionAttribution(res, parsed)
-  res.type(answer.mediaType).send(answer.bytes)
+  // A collection picture has no token number, so it is never stored; only items are.
+  if (parsed.tokenNumber === null) {
+    setCollectionAttribution(res, parsed)
+  } else {
+    // Not awaited: the store writes behind the response, and it never throws.
+    void itemStore().offer({ ...parsed, tokenNumber: parsed.tokenNumber }, answer)
+  }
+  sendItemPicture(res, answer)
 }
