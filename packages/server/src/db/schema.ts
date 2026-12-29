@@ -13,6 +13,7 @@ import {
   uuid,
   primaryKey,
   customType,
+  doublePrecision,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import type { CollectPassIpfs, FailureReasons } from '../collect/pass-record'
@@ -814,6 +815,25 @@ export const listIpfsSnapshot = pgTable(
     index('list_ipfs_snapshot_list_id_index').on(table.listId, table.publishedAt),
   ],
 )
+
+/**
+ * The IPFS gateway scores (`@gibs/utils` `gateway-score.ts`), one row per gateway origin. The collector loads them at
+ * the start of a pass and saves them at the end, so a refusing gateway stays paused across passes. `paused_until` is
+ * null when the gateway is not paused. `updated_at` is the time of its last counted outcome.
+ */
+export const ipfsGatewayScore = pgTable('ipfs_gateway_score', {
+  origin: text().primaryKey().notNull(),
+  refusalsInRow: integer('refusals_in_row').default(0).notNull(),
+  pauseMs: integer('pause_ms').default(0).notNull(),
+  pausedUntil: timestamp('paused_until', { precision: 3, withTimezone: true, mode: 'date' }),
+  reliability: doublePrecision().default(1).notNull(),
+  averageMs: doublePrecision('average_ms'),
+  servedCount: bigint('served_count', { mode: 'number' }).default(0).notNull(),
+  refusedCount: bigint('refused_count', { mode: 'number' }).default(0).notNull(),
+  updatedAt: timestamp('updated_at', { precision: 3, withTimezone: true, mode: 'date' })
+    .default(sql`CURRENT_TIMESTAMP`)
+    .notNull(),
+})
 
 /**
  * One row per collection pass, written when the pass ends (`collect/pass-record.ts`). `failed_providers`

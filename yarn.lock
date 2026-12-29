@@ -11233,6 +11233,8 @@ __metadata:
     "@gibs/dexscreener": "npm:^1.0.0"
     "@gibs/sdk": "workspace:*"
     "@gibs/utils": "npm:^1.0.0"
+    "@noble/curves": "npm:1.9.1"
+    "@noble/hashes": "npm:1.8.0"
     "@types/compression": "npm:^1.8.1"
     "@types/cors": "npm:^2.8.19"
     "@types/debug": "npm:^4.1.13"

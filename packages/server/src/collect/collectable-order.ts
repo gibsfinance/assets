@@ -60,6 +60,9 @@ export const collectableOrder = [
   'ethereum-lists',
   'web3icons',
   'cryptocurrency-icons',
+  // Issuer art is unreviewed, so it ranks below every curated list and aggregator. chainlist stays
+  // last (see collectable-order.test.ts), so this key sits just above it.
+  'solana-metadata',
   'chainlist',
 ] as const
 

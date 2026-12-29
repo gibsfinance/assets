@@ -126,11 +126,13 @@ falls back to the default.
 | `IMAGE_STORE_AZURE_ACCOUNT_KEY` / `IMAGE_STORE_AZURE_SAS_TOKEN` | exactly one (secret) | `azure`: Shared Key, or a shared access signature with read, write, create, delete and list rights |
 | `IMAGE_STORE_AZURE_ENDPOINT` | `https://<account>.blob.core.windows.net` | `azure`: set for an emulator (its address includes the account) |
 | `IMAGE_STORE_AZURE_PREFIX` | none | `azure`: text before every key |
-| `IMAGE_STORE_IPFS_PROVIDER` | required | `ipfs`: `kubo` (any Kubo RPC node), `filebase` or `pinata` |
+| `IMAGE_STORE_IPFS_PROVIDER` | required | `ipfs`: `kubo` (any Kubo JSON-RPC node), `filebase` or `pinata` |
 | `IMAGE_STORE_IPFS_API_URL` | provider's (`filebase`, `pinata`); required for `kubo` | `ipfs`: pinning API address |
 | `IMAGE_STORE_IPFS_GATEWAYS` | provider's; required for `kubo` | `ipfs`: comma-separated gateway addresses ending where the CID goes (`…/ipfs/`), tried in order |
 | `IMAGE_STORE_IPFS_API_TOKEN` | required for `filebase`, `pinata` (secret) | `ipfs`: bearer token |
 | `DOCS_HOSTNAMES` | empty (off) | comma-separated host names that get the documentation site instead of the application (see "Documentation Site") |
+| `SOLANA_RPC_URL` | `https://api.mainnet-beta.solana.com` | `solana-metadata`: JSON-RPC address that reads mint accounts; may carry a key, so never logged; an address that is not http or https falls back to the default |
+| `SOLANA_RPC_INTERVAL_MS` | `250` | `solana-metadata`: gap between JSON-RPC requests, in milliseconds |
 
 Every setting except a secret can instead be written in the `IMAGE_STORE` JSON; a secret is read from the environment
 only and the JSON form refuses it. The docs site page `packages/docs/src/content/docs/self-hosting/` has the full reference with examples.
@@ -145,7 +147,7 @@ invalid setting stops the process with one line that names the setting (and neve
   files older than an hour). `s3.ts` + `sigv4.ts` (one S3 implementation and a small Signature Version 4 signer, with
   provider presets as data in `S3_PRESETS`; chosen over the AWS software development kit, which adds about twenty
   megabytes for the same six requests). `gcs.ts` (native JSON API with service-account sign-in, no S3 interoperability
-  keys). `azure.ts` (Shared Key or SAS). `ipfs.ts` + `cid-index.ts` (pinning through a Kubo RPC or Pinata, reads
+  keys). `azure.ts` (Shared Key or SAS). `ipfs.ts` + `cid-index.ts` (pinning through a Kubo JSON-RPC or Pinata, reads
   through gateways whose bytes are hashed; the `image_store_cid` table maps sha256 to CID and answers `stat` and `list`).
   The remote adapters share `object-blob-store.ts`: keys are `[prefix]sha256/<2 hex>/<64 hex>`, `put` of a stored blob
   renews its age with a server-side copy (or metadata change) and sends no bytes, `list` follows paging.
@@ -488,6 +490,28 @@ contested token.
   documented Demo and Pro forms.
 - Plan: CoinGecko's pages do not state a plan requirement for these endpoints; the Demo documentation lists all four.
 
+### Solana issuer metadata (solana-metadata)
+Provider `solana-metadata`, one list, `issuer-metadata` on chain `solana-501`. It stores the logo each Solana token's
+issuer names in the token's own metadata. It never scans the chain: it reads only the Solana tokens another provider
+already holds (`getKnownChainTokens` in `db/solana-mints.ts`, which leaves out this provider's own lists), sorted by mint.
+- Each mint is read with one `getMultipleAccounts` call, `jsonParsed`, up to 100 a call. A Token-2022 mint names its
+  metadata address in its `tokenMetadata` extension. A mint without a non-empty address there is looked up in its Metaplex
+  metadata account (the program-derived address for `"metadata"`, the program id and the mint). That record must be a
+  metadata account for this mint. Empty means no image, silently.
+- The metadata document is fetched with `fetchJSON` (`db/fetch-json.ts`), so it goes through `../fetch`: the IPFS gateway
+  rewrite and the private-address guard. `image` in the document is the logo address; only http, https or ipfs addresses
+  are kept. Image storage goes through `fetchImageAndStoreForToken`, so sanitizing, the image store and attribution apply.
+- Failures: a document that cannot be read, or a logo the pipeline refuses, is logged once and skipped. A failed JSON-RPC call
+  (after retries) throws, which fails the provider for that pass.
+- Membership is versioned like Jupiter's (`resolveListVersion`, `publishWalkedList`): the list's members are the mints that
+  name a logo. The list is published only when at least one logo was stored.
+- Rank: between `ethereum-lists` and the icon sets, below every curated list and aggregator. `chainlist` stays last.
+  The rank is a judgement, since this art is the issuer's own but unreviewed.
+- Settings: `SOLANA_RPC_URL`, `SOLANA_RPC_INTERVAL_MS` (see the settings table above). The public endpoint is the default.
+- Checked against mainnet on 2026-12-27 (read only): 22 mints (the 20 newest Jupiter tokens, PayPal USD, USDC) gave 21 logos,
+  all 21 Token-2022 mints. Eight classic SPL mints gave five logos through the Metaplex path. Logo hosts were ipfs.io (15),
+  and one each of turbo-gateway, axiom-cdn, gmgn.ai, a DigitalOcean Spaces host, pbs.twimg.com and HubSpot.
+
 ### Etherscan collector (API V2)
 The old `etherscan` collector scraped explorer pages with a headless browser and was removed. The current
 `collect/etherscan.ts` uses the documented Etherscan API V2 under the same provider key `etherscan`, so existing
@@ -732,3 +756,25 @@ Each served token list, each stored raster logo and one NOTICE file can be publi
 - **Pin names and the file check.** Pinata reads a `/` in a pin name as a folder. `ipfs/pin-name.ts` (`sanitizePinName`) turns each `/` into `:`, for lists, images and the notice alike. `assertPinataAnswerIsFile` (`image-store/ipfs.ts`) requires a one-block file (at most 262,144 bytes) to come back with `rawCidFromSha256` (`ipfs/cid.ts`) of its digest, and records nothing otherwise.
 - **Shared Pinata account.** Staging and production share one account, and staging's key may not unpin. Nothing unpins automatically, so both environments do the same work and neither removes the other's pins. Only the manual `ipfs unpin-orphans --no-dry-run` unpins; a refused unpin (HTTP 403) is a failure that names the right, and keeps the row pinned. See `packages/docs/src/content/docs/self-hosting/ipfs.md`.
 - **One run at a time.** Every pinning or unpinning run holds the Postgres session advisory lock `4781961273708451737` (`ipfs/publish-lock.ts`, one dedicated connection); a manual run that finds it held exits 3 with `{ skipped: "locked" }`, a collection pass logs and skips, and dry runs take no lock.
+
+## IPFS gateway scoring
+
+Every fetch of an `ipfs:` address, and of an address on a retired public gateway, tries the configured gateways in
+an order that learns from the answers (`packages/utils/src/gateway-score.ts`, the shared fetch in `fetch.ts`).
+- **What counts.** A served answer (its time feeds an average), and a gateway refusal: HTTP 429, 403, any 5xx, or a
+  connection failure or timeout. A 404 or any other answer is about the file, so it changes nothing. A request the caller
+  abandoned changes nothing either.
+- **Order.** Gateways in a pause are skipped. A gateway whose pause has just ended gets its trial first in its group.
+  Configured gateways come before retired hosts, and each group is sorted by score: response time divided by reliability.
+  Reliability is a smoothed served share that recovers toward 1 with a one-hour half-life, so a demoted gateway is tried
+  again. When every gateway is paused, only the one whose pause ends first is tried.
+- **Pauses.** Three refusals in a row pause a gateway for 15 minutes. A refusal after the pause ends doubles it, up to 48
+  hours. A served answer resets the gateway. The three-refusal limit keeps one bad moment from dropping a gateway.
+- **Persistence.** The collector loads the `ipfs_gateway_score` table at the start of a pass (`bin/collect.ts`, after
+  migrations) and saves it at the end. The server process uses the same in-memory scorer for its own shared fetch, but
+  it does not load or save the table: its traffic is small, and the collector is the heavy user. A failed load or save is
+  logged and the pass carries on.
+- **Retired hosts** and the private-address guard keep their existing behaviour. The scorer only changes the order and
+  the skipping.
+- **Tests.** Scoring is pure and tested without timers or a database. The fetch tests pass their own store with a fake
+  clock. `db/gateway-scores.ts` maps rows and runs the two queries through the drizzle harness.
