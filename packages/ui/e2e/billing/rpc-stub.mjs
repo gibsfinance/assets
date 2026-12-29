@@ -2,6 +2,7 @@
  * A JSON-RPC stand-in for the chain the pin reads: `supportsInterface` (ERC-721 only), `name()`, and a revert for
  * everything else. Nothing here touches a network.
  */
+import { Buffer } from 'node:buffer'
 import http from 'node:http'
 
 /** ABI-encodes a string return value: offset, length, then the padded UTF-8 bytes. */
