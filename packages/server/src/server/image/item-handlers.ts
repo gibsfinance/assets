@@ -36,10 +36,13 @@ export const ITEM_READ_GAS_CAP = 8_000_000n
 export const ITEM_CONCURRENCY = 4
 
 /**
- * Time one item picture may take from its arrival, in milliseconds. Covers the metadata and the picture download,
- * which can both go through a slow IPFS gateway. Past it the caller gets 503 with the reason in the log.
+ * Time one item request may take, in milliseconds, from its arrival. Every step (the chain reads, the metadata
+ * download, the picture load) gets only the time left of it, and it includes the wait in the gate.
  */
-export const ITEM_PICTURE_TIMEOUT_MS = 12_000
+export const ITEM_REQUEST_DEADLINE_MS = 8000
+
+/** Places one caller may hold in the item gate, running or waiting. Half the slots, so one caller cannot take them all. */
+export const ITEM_PLACES_PER_CALLER = 2
 
 /** Item image requests a minute for one item, and for all items. */
 const ITEM_PER_IMAGE_LIMIT = 30
@@ -53,7 +56,7 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/
 
 const itemLimiter = createRateLimiter({ perImageLimit: ITEM_PER_IMAGE_LIMIT, globalLimit: ITEM_GLOBAL_LIMIT })
 const callerLimiter = createRateLimiter({ perImageLimit: ITEM_PER_CALLER_LIMIT, globalLimit: ITEM_GLOBAL_LIMIT })
-const gate = createConcurrencyGate({ limit: ITEM_CONCURRENCY })
+const gate = createConcurrencyGate({ limit: ITEM_CONCURRENCY, maxPerKey: ITEM_PLACES_PER_CALLER })
 
 /**
  * Largest item picture downloaded, in bytes. Link-mode token logos keep the shared 512 KB cap. A picture can
@@ -72,7 +75,6 @@ export const ITEM_PICTURE_MAX_BYTES = 8 * 1024 * 1024
 const itemRemoteImages = createRemoteImageLoader({
   sanitizer: sharedSanitizer,
   fetchImpl: projectFetch as typeof fetch,
-  timeoutMs: ITEM_PICTURE_TIMEOUT_MS,
   maxBytes: ITEM_PICTURE_MAX_BYTES,
   // A vector can hold the one sanitizer worker for its whole budget, so vectors keep the shared 512 KB cap.
   vectorMaxBytes: REMOTE_IMAGE_MAX_BYTES,
@@ -104,7 +106,7 @@ async function readerFor(chainId: number): Promise<ContractReader | undefined> {
 const sharedEmbeddedPictures = createEmbeddedPictureCache(() => Date.now())
 
 /** The item image services, one per chain, built on first use from that chain's reader. Each keeps its caches. */
-const answerers = new Map<number, (request: ItemImageRequest) => Promise<ItemImageAnswer>>()
+const answerers = new Map<number, ItemAnswerer>()
 
 /**
  * The item image service for a chain. The reader is the chain's own, so the service needs no lookup of its own.
@@ -113,12 +115,12 @@ const answerers = new Map<number, (request: ItemImageRequest) => Promise<ItemIma
  * @param reader The chain's reader.
  * @returns The service that answers requests on that chain.
  */
-function answererFor(chainId: number, reader: ContractReader): (request: ItemImageRequest) => Promise<ItemImageAnswer> {
+function answererFor(chainId: number, reader: ContractReader): ItemAnswerer {
   const existing = answerers.get(chainId)
   if (existing) return existing
   const answer = createItemImageService({
-    readContract: (_chainId, read) => reader(read),
-    fetchText: (uri) => fetchMetadataText(uri),
+    readContract: (_chainId, read, options) => reader(read, options),
+    fetchText: (uri, options) => fetchMetadataText(uri, options),
     loadRemote: (request) => itemRemoteImages.load(request),
     embeddedPictures: sharedEmbeddedPictures,
     sanitizeEmbedded: (bytes, ext) =>
@@ -130,6 +132,9 @@ function answererFor(chainId: number, reader: ContractReader): (request: ItemIma
   answerers.set(chainId, answer)
   return answer
 }
+
+/** Answers one item request within the deadline it is given. */
+type ItemAnswerer = (request: ItemImageRequest, deadline: AbortSignal) => Promise<ItemImageAnswer>
 
 /** A request whose parts were checked. */
 type ParsedItemRequest = ItemImageRequest & { caller: string | null }
@@ -245,6 +250,7 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
     res.status(404).json({ error: 'unsupported-chain' })
     return
   }
+  const deadline = AbortSignal.timeout(ITEM_REQUEST_DEADLINE_MS)
   const stored =
     parsed.tokenNumber === null ? null : await itemStore().serveStored({ ...parsed, tokenNumber: parsed.tokenNumber })
   if (stored) {
@@ -256,7 +262,9 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
     refuse(res, refusal)
     return
   }
-  const answer = await gate.run(() => answererFor(parsed.chainId, reader)(parsed))
+  const answer = await gate.run(() => answererFor(parsed.chainId, reader)(parsed, deadline), {
+    key: parsed.caller ?? undefined,
+  })
   if (answer === GATE_FULL) {
     refuse(res, { status: 503, retryAfterSeconds: 2, message: 'Item images are busy' })
     return
@@ -285,5 +293,7 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
  */
 export async function answerItemPicture(chainId: number, request: ItemImageRequest): Promise<ItemImageAnswer> {
   const reader = await readerFor(chainId)
-  return reader ? answererFor(chainId, reader)(request) : { kind: 'unavailable' }
+  return reader
+    ? answererFor(chainId, reader)(request, AbortSignal.timeout(ITEM_REQUEST_DEADLINE_MS))
+    : { kind: 'unavailable' }
 }

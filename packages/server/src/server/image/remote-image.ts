@@ -19,6 +19,7 @@ import { ImageRejectedError } from '../../image-rejected'
 import { createFailureMemory } from './plate'
 import { fetchPublic } from '../url-guard'
 import { readCapped } from '../../read-capped'
+import { NO_DEADLINE } from '../../item-image/deadline'
 import {
   createInProcessSanitizer,
   createSanitizerPool,
@@ -104,7 +105,11 @@ export interface RemoteImageLoader {
    * or too large). `REMOTE_IMAGE_SHED` when the request was turned away for load.
    */
   /** `ext` is the picture's extension; `''` reads the format from the bytes (see `picture-extension.ts`). */
-  load: (request: { uri: string; ext: string }) => Promise<Buffer | null | typeof REMOTE_IMAGE_SHED>
+  load: (request: {
+    uri: string
+    ext: string
+    deadline?: AbortSignal
+  }) => Promise<Buffer | null | typeof REMOTE_IMAGE_SHED>
   /** Forget every cached download and remembered failure. */
   reset: () => void
   /** Addresses cached now. */
@@ -288,7 +293,7 @@ export function createRemoteImageLoader({
   }
 
   return {
-    async load({ uri, ext }) {
+    async load({ uri, ext, deadline = NO_DEADLINE }) {
       const key = `${ext}\n${uri}`
       const cached = cache.get(key)
       if (cached && cached.expiresAt > now()) return cached.bytes
@@ -297,8 +302,9 @@ export function createRemoteImageLoader({
       // The request is waiting before its file is started, so that the file is fetched only if someone waits for it.
       join(key)
       try {
-        // The request's deadline, from its arrival. It answers this caller; the fetch runs on its own window.
-        const arrival = AbortSignal.timeout(timeoutMs)
+        // The request's deadline, from its arrival, or the caller's own deadline if that comes first. It answers this
+        // caller; the fetch runs on its own window.
+        const arrival = AbortSignal.any([AbortSignal.timeout(timeoutMs), deadline])
         const expired = new Promise<typeof REMOTE_IMAGE_SHED>((resolve) =>
           arrival.addEventListener('abort', () => resolve(REMOTE_IMAGE_SHED), { once: true }),
         )

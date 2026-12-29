@@ -8,15 +8,13 @@ import { fetch as projectFetch } from '../fetch'
 import { readCapped } from '../read-capped'
 import { isTransientStatus } from '../server/image/remote-image'
 import { type DataUri, parseDataUri } from './data-uri'
+import { NO_DEADLINE } from './deadline'
 
 /** Largest metadata document read, in bytes. */
 export const METADATA_MAX_BYTES = 256 * 1024
 
-/**
- * Time one metadata download may take, in milliseconds. It covers every gateway the download tries, so a
- * cold IPFS retrieval that takes more than 5 seconds used to end the whole walk as unavailable.
- */
-export const METADATA_TIMEOUT_MS = 12_000
+/** Time one metadata download may take, in milliseconds. */
+export const METADATA_TIMEOUT_MS = 5000
 
 /** Where an item's picture comes from: bytes already in the metadata, or an address to fetch. */
 export type ItemImageSource = { kind: 'embedded'; mediaType: string; bytes: Buffer } | { kind: 'remote'; uri: string }
@@ -42,14 +40,19 @@ export class TransientFailure extends Error {}
  *
  * @param uri The address the contract named.
  * @param options.fetchImpl The fetch to use. The project fetch by default.
+ * @param options.deadline The request's deadline. The download gets the time left of it, up to `METADATA_TIMEOUT_MS`.
  * @returns The text, or null when the document is a definite answer (missing, not a success, or over the cap).
  * @throws {TransientFailure} When the download timed out, failed to connect, or was answered with 429 or a 5xx.
  */
 export async function fetchMetadataText(
   uri: string,
-  { fetchImpl = projectFetch as typeof fetch }: { fetchImpl?: typeof fetch } = {},
+  {
+    fetchImpl = projectFetch as typeof fetch,
+    deadline = NO_DEADLINE,
+  }: { fetchImpl?: typeof fetch; deadline?: AbortSignal } = {},
 ): Promise<string | null> {
-  const response = await fetchImpl(uri, { signal: AbortSignal.timeout(METADATA_TIMEOUT_MS) }).catch(() => {
+  const signal = AbortSignal.any([AbortSignal.timeout(METADATA_TIMEOUT_MS), deadline])
+  const response = await fetchImpl(uri, { signal }).catch(() => {
     throw new TransientFailure('metadata request failed')
   })
   if (!response.ok) {

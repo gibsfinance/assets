@@ -58,7 +58,11 @@ describe('createItemImageService', () => {
     const loadRemote = vi.fn(async () => PNG_BYTES)
     const answer = createItemImageService(dependenciesWith({ loadRemote }))
     expect(await answer(REQUEST)).toEqual({ kind: 'image', mediaType: 'image/png', bytes: PNG_BYTES })
-    expect(loadRemote).toHaveBeenCalledWith({ uri: 'https://img.example/7.png', ext: '' })
+    expect(loadRemote).toHaveBeenCalledWith({
+      uri: 'https://img.example/7.png',
+      ext: '',
+      deadline: expect.any(AbortSignal),
+    })
   })
 
   it('substitutes the id into an ERC-1155 URI before reading it', async () => {
@@ -69,7 +73,9 @@ describe('createItemImageService', () => {
     const fetchText = vi.fn(async () => '{"image":"https://img/7.png"}')
     const answer = createItemImageService(dependenciesWith({ readContract, fetchText }))
     await answer(REQUEST)
-    expect(fetchText).toHaveBeenCalledWith(`https://meta/${'0'.repeat(63)}7.json`)
+    expect(fetchText).toHaveBeenCalledWith(`https://meta/${'0'.repeat(63)}7.json`, {
+      deadline: expect.any(AbortSignal),
+    })
   })
 
   it('serves a picture embedded in a data token address, through the sanitizer', async () => {

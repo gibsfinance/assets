@@ -15,6 +15,7 @@ import {
   RpcRequestError,
 } from 'viem'
 import { readContract } from 'viem/actions'
+import { NO_DEADLINE, untilAborted } from './deadline'
 
 /** One contract read. */
 export interface ContractRead {
@@ -27,8 +28,13 @@ export interface ContractRead {
 /** What a read came back with: the value, a revert (the contract refused), or no answer from the chain. */
 export type ContractReadOutcome = { ok: true; value: unknown } | { ok: false; reason: 'reverted' | 'unavailable' }
 
+/** Options for one read. `deadline` ends the wait when the request's time is up. */
+export interface ContractReadOptions {
+  deadline?: AbortSignal
+}
+
 /** Reads one call against a chain. */
-export type ContractReader = (request: ContractRead) => Promise<ContractReadOutcome>
+export type ContractReader = (request: ContractRead, options?: ContractReadOptions) => Promise<ContractReadOutcome>
 
 /** Options for a reader. `read` is the viem call, replaced in tests. */
 export interface ChainReaderOptions {
@@ -61,9 +67,10 @@ export function createChainReader({
     ccipRead: false,
     transport: fallback(urls.map((url) => http(url, { timeout: timeoutMs, retryCount: 0 }))),
   })
-  return async (request) => {
+  return async (request, { deadline = NO_DEADLINE } = {}) => {
     try {
-      const value: unknown = await read(client, { ...request, gas: gasCap } as Parameters<typeof readContract>[1])
+      const call = read(client, { ...request, gas: gasCap } as Parameters<typeof readContract>[1])
+      const value: unknown = await untilAborted(call, deadline)
       return { ok: true, value }
     } catch (error) {
       return { ok: false, reason: classifyReadError(error) }
