@@ -35,6 +35,12 @@ export const ITEM_READ_GAS_CAP = 8_000_000n
 /** Item images drawn at once. More wait in line; past the line, 503. */
 export const ITEM_CONCURRENCY = 4
 
+/**
+ * Time one item picture may take from its arrival, in milliseconds. Covers the metadata and the picture download,
+ * which can both go through a slow IPFS gateway. Past it the caller gets 503 with the reason in the log.
+ */
+export const ITEM_PICTURE_TIMEOUT_MS = 12_000
+
 /** Item image requests a minute for one item, and for all items. */
 const ITEM_PER_IMAGE_LIMIT = 30
 /** Item image requests a minute for one caller, and for all callers. */
@@ -66,6 +72,7 @@ export const ITEM_PICTURE_MAX_BYTES = 8 * 1024 * 1024
 const itemRemoteImages = createRemoteImageLoader({
   sanitizer: sharedSanitizer,
   fetchImpl: projectFetch as typeof fetch,
+  timeoutMs: ITEM_PICTURE_TIMEOUT_MS,
   maxBytes: ITEM_PICTURE_MAX_BYTES,
   // A vector can hold the one sanitizer worker for its whole budget, so vectors keep the shared 512 KB cap.
   vectorMaxBytes: REMOTE_IMAGE_MAX_BYTES,

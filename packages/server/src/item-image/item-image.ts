@@ -11,6 +11,7 @@ import { type ContractRead, type ContractReadOutcome } from './chain-reader'
 import { detectItemStandard, type ItemStandard } from './standards'
 import { resolveItemImageSource, substituteErc1155Id, TransientFailure } from './item-metadata'
 import { CONTRACT_URI_ABI, DECIMALS_ABI, ERC1155_URI_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI, OWNER_OF_ABI } from './abi'
+import { reportUnavailable as reportUnavailableToLog } from './unavailable-log'
 
 /**
  * One item image request, already validated. A null token number asks for the collection's picture
@@ -42,6 +43,8 @@ export interface ItemImageDependencies {
   sanitizeEmbedded: (bytes: Buffer, ext: string) => Promise<SanitizeAttempt>
   /** Embedded pictures, shared across chains when given. Defaults to a cache of this service's own. */
   embeddedPictures?: AnswerCache<ItemPicture>
+  /** Writes the reason an answer is unavailable. The server log by default. */
+  reportUnavailable?: (reason: string) => void
   now?: () => number
 }
 
@@ -159,6 +162,13 @@ export function createItemImageService(
   const standards = createAnswerCache<ItemStandard | null>({ now })
   const notFound = createAnswerCache<string>({ now })
   const embeddedPictures = dependencies.embeddedPictures ?? createEmbeddedPictureCache(now)
+  const reportUnavailable = dependencies.reportUnavailable ?? reportUnavailableToLog
+
+  /** An unavailable answer, with the reason written to the log so the 503 explains itself. */
+  const unavailable = (reason: string): ItemImageAnswer => {
+    reportUnavailable(reason)
+    return { kind: 'unavailable' }
+  }
 
   const answer = async (request: ItemImageRequest): Promise<ItemImageAnswer> => {
     const key = `${request.chainId}:${request.address.toLowerCase()}:${request.tokenNumber ?? 'collection'}`
@@ -169,7 +179,7 @@ export function createItemImageService(
     try {
       return await answerUncached(request, key)
     } catch (error) {
-      if (error instanceof ChainUnavailable || error instanceof TransientFailure) return { kind: 'unavailable' }
+      if (error instanceof ChainUnavailable || error instanceof TransientFailure) return unavailable(error.message)
       throw error
     }
   }
@@ -259,7 +269,7 @@ export function createItemImageService(
     if (source.kind === 'embedded') return sanitizedEmbedded(source.bytes, key)
     // The format is read from the bytes the loader returns, never from the address.
     const loaded = await dependencies.loadRemote({ uri: source.uri, ext: '' })
-    if (loaded === REMOTE_IMAGE_SHED) return { kind: 'unavailable' }
+    if (loaded === REMOTE_IMAGE_SHED) return unavailable('picture shed')
     // A definite refusal (a bad file, an oversized body, a non-success answer) is kept. A timeout or a 429 or
     // 5xx is shed by the loader, so it returns above as unavailable and nothing is kept.
     if (loaded === null) return rememberNotFound(key, 'refused-picture')
@@ -280,7 +290,7 @@ export function createItemImageService(
       return picture
     }
     if (attempt.status === 'refused' || attempt.status === 'cut-off') return rememberNotFound(key, 'refused-picture')
-    return { kind: 'unavailable' }
+    return unavailable('sanitizer unavailable')
   }
 
   const answerUncached = async (request: ItemImageRequest, key: string): Promise<ItemImageAnswer> => {

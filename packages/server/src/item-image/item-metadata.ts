@@ -12,8 +12,11 @@ import { type DataUri, parseDataUri } from './data-uri'
 /** Largest metadata document read, in bytes. */
 export const METADATA_MAX_BYTES = 256 * 1024
 
-/** Time one metadata download may take, in milliseconds. */
-export const METADATA_TIMEOUT_MS = 5000
+/**
+ * Time one metadata download may take, in milliseconds. It covers every gateway the download tries, so a
+ * cold IPFS retrieval that takes more than 5 seconds used to end the whole walk as unavailable.
+ */
+export const METADATA_TIMEOUT_MS = 12_000
 
 /** Where an item's picture comes from: bytes already in the metadata, or an address to fetch. */
 export type ItemImageSource = { kind: 'embedded'; mediaType: string; bytes: Buffer } | { kind: 'remote'; uri: string }
