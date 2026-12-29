@@ -222,3 +222,12 @@ describe('invalidateStoredItemsAfterCollection', () => {
     await expect(invalidateStoredItemsAfterCollection()).resolves.toBeUndefined()
   })
 })
+
+describe('sourceForChains', () => {
+  it('gives a source for a configured chain and nothing for one that is not configured', async () => {
+    const { sourceForChains } = await import('./invalidation-pass')
+    const chain = { id: 1, rpcUrls: { default: { http: ['http://127.0.0.1:9'] } } } as never
+    expect(sourceForChains([chain])(1)).toBeDefined()
+    expect(sourceForChains([chain])(2)).toBeUndefined()
+  })
+})

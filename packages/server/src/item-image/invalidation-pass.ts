@@ -193,13 +193,23 @@ export async function invalidateStoredItemsAfterCollection(): Promise<void> {
     const chains = Object.values(loadChains())
     await invalidateStoredItems({
       storage: drizzleInvalidationStorage(getDrizzle(), itemStore()),
-      sourceFor: (chainId) => {
-        const chain = chains.find((candidate) => candidate.id === chainId)
-        return chain ? chainLogSource(chain, ITEM_EVENT_TIMEOUT_MS) : undefined
-      },
+      sourceFor: sourceForChains(chains),
       log,
     })
   } catch {
     log('item invalidation: pass could not start, skipped')
+  }
+}
+
+/**
+ * Finds a configured chain's log source, for the pass to read.
+ *
+ * @param chains The configured chains.
+ * @returns A lookup by chain id: the source, or undefined when the chain is not configured.
+ */
+export function sourceForChains(chains: readonly Chain[]): (chainId: number) => ChainLogSource | undefined {
+  return (chainId) => {
+    const chain = chains.find((candidate) => candidate.id === chainId)
+    return chain ? chainLogSource(chain, ITEM_EVENT_TIMEOUT_MS) : undefined
   }
 }
