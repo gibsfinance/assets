@@ -29,8 +29,10 @@ test('find a token by network and search', async ({ page }) => {
     .getByPlaceholder(/^Search [\d,]+ tokens/)
     .filter({ visible: true })
     .fill(USDC)
-  // By address: several tokens are named USD Coin, and they show until the search settles.
-  await page.getByText('0xa0b8...eb48', { exact: true }).filter({ visible: true }).click()
+  // The cross-chain search still rewrites the result rows while its spinner runs. Wait for it to finish, then take
+  // the first row for this address: every row is the same token, listed by a different list.
+  await expect(page.locator('svg.icon-spin').filter({ visible: true })).toHaveCount(0)
+  await page.getByText('0xa0b8...eb48', { exact: true }).filter({ visible: true }).first().click()
 
   await expect(page).toHaveURL(new RegExp(`chain=eip155-1&token=${USDC}`, 'i'))
   await expectPreviewOfUsdc(page)
