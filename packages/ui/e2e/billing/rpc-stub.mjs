@@ -21,7 +21,8 @@ const encodeBool = (value) => `0x${(value ? 1 : 0).toString(16).padStart(64, '0'
  */
 export const answerCall = (data) => {
   const selector = data.slice(0, 10)
-  if (selector === '0x01ffc9a7') return encodeBool(data.slice(10, 18) === '80ac58cd')
+  // A real ERC-721 answers true for ERC-165 itself as well as for ERC-721; the standard check asks for ERC-165 first.
+  if (selector === "0x01ffc9a7") return encodeBool(["01ffc9a7", "80ac58cd"].includes(data.slice(10, 18)))
   if (selector === '0x06fdde03') return encodeString('Test Collection')
   return undefined
 }
