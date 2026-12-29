@@ -72,16 +72,23 @@ export const signInWithWallet = async (ethereum: EIP1193Provider | undefined): P
  * The wallet must be on the chain the server asks for; the signature names that chain.
  *
  * @param ethereum - The wallet's provider.
+ * @param options.maxDollars - The most a payment may ask for: the amount the person typed. A server that asks for more is refused.
  * @returns A fetch that pays and retries a 402 answer.
  */
-export const createPaymentFetch = async (ethereum: EIP1193Provider): Promise<typeof fetch> => {
+export const createPaymentFetch = async (
+  ethereum: EIP1193Provider,
+  options: { maxDollars: number },
+): Promise<typeof fetch> => {
   const { walletClient, address } = await connectWallet(ethereum)
   const signer = {
     address,
     signTypedData: (typedData: TypedDataRequest) =>
       walletClient.signTypedData({ ...typedData, account: address as Address } as never),
   }
-  const client = new x402Client().register('eip155:*', new ExactEvmScheme(signer))
+  // The library's default cap is $1, below the smallest top-up the page offers larger than that, so the cap is set per payment.
+  const client = new x402Client()
+    .setSpendControls({ maxAmountPerPayment: `$${options.maxDollars}` })
+    .register('eip155:*', new ExactEvmScheme(signer))
   return wrapFetchWithPayment(globalThis.fetch, client)
 }
 

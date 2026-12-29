@@ -3,14 +3,20 @@ import type { EIP1193Provider } from 'viem'
 import { WalletMissingError } from './account-api'
 import { createPaymentFetch, injectedWallet, signInWithWallet } from './wallet'
 
-const { registrations, signers, wrapped } = vi.hoisted(() => ({
+const { clientConfigs, registrations, signers, wrapped } = vi.hoisted(() => ({
   registrations: [] as { network: string }[],
+  clientConfigs: [] as unknown[],
   signers: [] as { address: string; signTypedData: (typedData: unknown) => Promise<string> }[],
   wrapped: vi.fn(),
 }))
 
 vi.mock('@x402/fetch', () => ({
   x402Client: class {
+    setSpendControls(controls: unknown) {
+      clientConfigs.push(controls)
+      return this
+    }
+
     register(network: string) {
       registrations.push({ network })
       return this
@@ -127,14 +133,20 @@ describe('signInWithWallet', () => {
 describe('createPaymentFetch', () => {
   it('registers the exact EVM scheme for any EVM chain and wraps the global fetch with it', async () => {
     const { provider } = fakeWallet()
-    expect(await createPaymentFetch(provider)).toBe('PAYMENT_FETCH')
+    expect(await createPaymentFetch(provider, { maxDollars: 10 })).toBe('PAYMENT_FETCH')
     expect(registrations).toEqual([{ network: 'eip155:*' }])
     expect(wrapped).toHaveBeenCalledWith(fetchMock, expect.anything())
   })
 
+  it('caps each payment at the amount typed, so a server asking for more is refused', async () => {
+    const { provider } = fakeWallet()
+    await createPaymentFetch(provider, { maxDollars: 10 })
+    expect(clientConfigs.at(-1)).toEqual({ maxAmountPerPayment: '$10' })
+  })
+
   it('signs typed data with the connected account', async () => {
     const { provider, request } = fakeWallet()
-    await createPaymentFetch(provider)
+    await createPaymentFetch(provider, { maxDollars: 10 })
     const signer = signers[0]
     expect(signer?.address).toBe(ACCOUNT)
     expect(

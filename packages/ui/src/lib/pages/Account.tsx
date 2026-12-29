@@ -175,7 +175,7 @@ export default function Account() {
       const ethereum = injectedWallet()
       if (ethereum === undefined) throw new WalletMissingError('no wallet is installed')
       await switchWalletChain(ethereum, billing.data?.network.chainId)
-      return requestTopUp(await createPaymentFetch(ethereum), dollars)
+      return requestTopUp(await createPaymentFetch(ethereum, { maxDollars: dollars }), dollars)
     },
     onSuccess: refreshAccount,
   })
