@@ -178,8 +178,14 @@ describe('getItemImage', () => {
     const { res } = await run({ chainId: 'eip155-1', address: ADDRESS, tokenNumber: '31' })
     expect(res.statusCode).toBe(200)
     expect(res.getHeader('content-type')).toBe('image/png')
-    expect(mocks.fetchMetadataText).toHaveBeenCalledWith('https://meta.example/31.json')
-    expect(mocks.loaderLoad).toHaveBeenCalledWith({ uri: 'https://img.example/31.png', ext: '' })
+    expect(mocks.fetchMetadataText).toHaveBeenCalledWith('https://meta.example/31.json', {
+      deadline: expect.any(AbortSignal),
+    })
+    expect(mocks.loaderLoad).toHaveBeenCalledWith({
+      uri: 'https://img.example/31.png',
+      ext: '',
+      deadline: expect.any(AbortSignal),
+    })
   })
 
   it('answers 503 when the sanitizer fails to run an embedded picture', async () => {

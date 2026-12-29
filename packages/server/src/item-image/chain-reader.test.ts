@@ -39,6 +39,22 @@ describe('createChainReader', () => {
     expect(await reader(request)).toEqual({ ok: false, reason: 'reverted' })
   })
 
+  it('makes no call once the deadline has passed', async () => {
+    let calls = 0
+    const read = async () => {
+      calls += 1
+      return 1n
+    }
+    const reader = createChainReader({
+      chain: chainWith(['https://rpc.example']),
+      timeoutMs: 10,
+      gasCap: 5n,
+      read: read as unknown as typeof readContract,
+    })
+    expect(await reader(request, { deadline: AbortSignal.abort() })).toEqual({ ok: false, reason: 'unavailable' })
+    expect(calls).toBe(0)
+  })
+
   it('still reports an ordinary RPC failure as unavailable', async () => {
     const read = async () => {
       throw new RpcRequestError({

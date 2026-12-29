@@ -269,11 +269,36 @@ const isGatewayRouted = (url: URL, ipfsDomains: string[]): boolean => {
   return ipfsDomains.length > 0 && retiredGatewayToIpfs(url) !== null
 }
 
+/**
+ * How long one gateway may take before the walk moves on to the next. A gateway that is slow to start a
+ * file used to end the whole walk, because the caller's signal covered every gateway at once.
+ */
+export const GATEWAY_ATTEMPT_MS = 3000
+
+/**
+ * The signal for one gateway attempt: its own window, and the caller's signal when there is one, so the
+ * attempt never outlives the caller's deadline.
+ *
+ * @param callerSignal The caller's signal, if any.
+ * @param windowMs The attempt's window in milliseconds.
+ * @returns The signal the attempt runs under.
+ */
+const attemptSignal = (callerSignal: AbortSignal | null | undefined, windowMs: number): AbortSignal => {
+  const window = AbortSignal.timeout(windowMs)
+  return callerSignal ? AbortSignal.any([callerSignal, window]) : window
+}
+
+/**
+ * Fetch from an IPFS address through the gateways, in the order the scores give. Every gateway but the last
+ * gets its own window of `attemptMs`, so a slow gateway hands the request to the next one. The last gateway, and
+ * any plain address, runs under the caller's signal alone.
+ */
 const iterativeIpfsCompatableFetch = async (
   url: string | URL,
   options?: Parameters<typeof fetch>[1],
   ipfsDomains: string[] = [],
   scores: GatewayScoreStore = gatewayScores,
+  attemptMs: number = GATEWAY_ATTEMPT_MS,
 ) => {
   let lastErr: Error | null = null
   let lastRefusal: Response | null = null
@@ -282,13 +307,15 @@ const iterativeIpfsCompatableFetch = async (
   const candidates = candidatesOf(urlToPossibleLocations(parsed, ipfsDomains), ipfsDomains)
   // Only gateway addresses are ordered and scored; a plain address has one place and keeps its own history out of the table.
   const attempts = routed ? scores.order(candidates) : candidates
-  for (const attempt of attempts) {
+  for (const [index, attempt] of attempts.entries()) {
     // Only configured gateways are scored. A retired host can name the file in its host name, so scoring it would
     // add a row per file; it is always tried last anyway.
     const scored = routed && !attempt.retired
+    const windowed = routed && index < attempts.length - 1
     const startedMs = scores.now()
     try {
-      const response = await ipfsCompatableFetch(attempt.url, options)
+      const attemptOptions = windowed ? { ...options, signal: attemptSignal(options?.signal, attemptMs) } : options
+      const response = await ipfsCompatableFetch(attempt.url, attemptOptions)
       if (scored) scores.record(attempt.origin, outcomeOfResponse(response, scores.now() - startedMs))
       if (response.ok) return response
       // A gateway that answers 429, 403 or 5xx has not served the content, so the

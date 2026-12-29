@@ -3,6 +3,7 @@
  * Answers "what is the picture of token N of this contract". It detects the standard, reads the token
  * address (`tokenURI` or `uri`), finds the picture in the metadata, and returns the sanitized bytes.
  * Answers that the contract or the picture gave are cached, so a repeat asks nothing of the chain.
+ * Every step of one answer shares the request's deadline, so the steps together stay within its time.
  */
 import { mediaTypeOfBytes, pictureExtensionOfBytes } from '../picture-extension'
 import { REMOTE_IMAGE_SHED } from '../server/image/remote-image'
@@ -11,6 +12,8 @@ import { type ContractRead, type ContractReadOutcome } from './chain-reader'
 import { detectItemStandard, type ItemStandard } from './standards'
 import { resolveItemImageSource, substituteErc1155Id, TransientFailure } from './item-metadata'
 import { CONTRACT_URI_ABI, DECIMALS_ABI, ERC1155_URI_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI, OWNER_OF_ABI } from './abi'
+import { reportUnavailable as reportUnavailableToLog } from './unavailable-log'
+import { NO_DEADLINE } from './deadline'
 
 /**
  * One item image request, already validated. A null token number asks for the collection's picture
@@ -29,19 +32,30 @@ export type ItemPicture = Extract<ItemImageAnswer, { kind: 'image' }>
 export type ItemImageAnswer =
   { kind: 'image'; mediaType: string; bytes: Buffer } | { kind: 'not-found'; reason: string } | { kind: 'unavailable' }
 
-/** Reads one contract call on one chain. */
-export type ItemContractReader = (chainId: number, read: ContractRead) => Promise<ContractReadOutcome>
+/** Reads one contract call on one chain. The read ends when `deadline` aborts. */
+export type ItemContractReader = (
+  chainId: number,
+  read: ContractRead,
+  options: { deadline: AbortSignal },
+) => Promise<ContractReadOutcome>
 
 /** The services the answer needs. */
 export interface ItemImageDependencies {
   readContract: ItemContractReader
-  fetchText: (uri: string) => Promise<string | null>
+  /** Reads a metadata document's text. The read ends when `deadline` aborts. */
+  fetchText: (uri: string, options: { deadline: AbortSignal }) => Promise<string | null>
   /** Sanitized bytes of a remote picture (`sharedRemoteImages.load`). */
-  loadRemote: (request: { uri: string; ext: string }) => Promise<Buffer | null | typeof REMOTE_IMAGE_SHED>
+  loadRemote: (request: {
+    uri: string
+    ext: string
+    deadline: AbortSignal
+  }) => Promise<Buffer | null | typeof REMOTE_IMAGE_SHED>
   /** Sanitizes a picture embedded in the metadata, through the shared sanitizer pool. Says how the attempt ended. */
   sanitizeEmbedded: (bytes: Buffer, ext: string) => Promise<SanitizeAttempt>
   /** Embedded pictures, shared across chains when given. Defaults to a cache of this service's own. */
   embeddedPictures?: AnswerCache<ItemPicture>
+  /** Writes the reason an answer is unavailable. The server log by default. */
+  reportUnavailable?: (reason: string) => void
   now?: () => number
 }
 
@@ -150,26 +164,33 @@ class ChainUnavailable extends Error {}
  * set of answers.
  *
  * @param dependencies The chain reads, the metadata reader, the picture loader and the sanitizer.
- * @returns A function that answers one request.
+ * @returns A function that answers one request within the deadline it is given.
  */
 export function createItemImageService(
   dependencies: ItemImageDependencies,
-): (request: ItemImageRequest) => Promise<ItemImageAnswer> {
+): (request: ItemImageRequest, deadline?: AbortSignal) => Promise<ItemImageAnswer> {
   const now = dependencies.now ?? (() => Date.now())
   const standards = createAnswerCache<ItemStandard | null>({ now })
   const notFound = createAnswerCache<string>({ now })
   const embeddedPictures = dependencies.embeddedPictures ?? createEmbeddedPictureCache(now)
+  const reportUnavailable = dependencies.reportUnavailable ?? reportUnavailableToLog
 
-  const answer = async (request: ItemImageRequest): Promise<ItemImageAnswer> => {
+  /** An unavailable answer, with the reason written to the log so the 503 explains itself. */
+  const unavailable = (reason: string): ItemImageAnswer => {
+    reportUnavailable(reason)
+    return { kind: 'unavailable' }
+  }
+
+  const answer = async (request: ItemImageRequest, deadline = NO_DEADLINE): Promise<ItemImageAnswer> => {
     const key = `${request.chainId}:${request.address.toLowerCase()}:${request.tokenNumber ?? 'collection'}`
     const remembered = notFound.get(key)
     if (remembered !== undefined) return { kind: 'not-found', reason: remembered }
     const picture = embeddedPictures.get(key)
     if (picture !== undefined) return picture
     try {
-      return await answerUncached(request, key)
+      return await answerUncached(request, key, deadline)
     } catch (error) {
-      if (error instanceof ChainUnavailable || error instanceof TransientFailure) return { kind: 'unavailable' }
+      if (error instanceof ChainUnavailable || error instanceof TransientFailure) return unavailable(error.message)
       throw error
     }
   }
@@ -179,20 +200,25 @@ export function createItemImageService(
     return { kind: 'not-found', reason }
   }
 
-  const readOrThrow = async (chainId: number, read: ContractRead): Promise<unknown> => {
-    const outcome = await dependencies.readContract(chainId, read)
+  const readOrThrow = async (chainId: number, read: ContractRead, deadline: AbortSignal): Promise<unknown> => {
+    const outcome = await dependencies.readContract(chainId, read, { deadline })
     if (outcome.ok) return outcome.value
     if (outcome.reason === 'unavailable') throw new ChainUnavailable('chain read failed')
     return undefined
   }
 
-  const standardOf = async (chainId: number, address: `0x${string}`): Promise<ItemStandard | null> => {
+  const standardOf = async (
+    chainId: number,
+    address: `0x${string}`,
+    deadline: AbortSignal,
+  ): Promise<ItemStandard | null> => {
     const key = `${chainId}:${address.toLowerCase()}`
     const cached = standards.get(key)
     if (cached !== undefined) return cached
+    const readHere = (read: ContractRead) => readOrThrow(chainId, read, deadline)
     const detected = await detectItemStandard({
       supportsInterface: async (interfaceId) => {
-        const value = await readOrThrow(chainId, {
+        const value = await readHere({
           address,
           abi: ERC165_ABI,
           functionName: 'supportsInterface',
@@ -201,23 +227,13 @@ export function createItemImageService(
         return value === true
       },
       hasDecimals: async () => {
-        const value = await readOrThrow(chainId, { address, abi: DECIMALS_ABI, functionName: 'decimals', args: [] })
+        const value = await readHere({ address, abi: DECIMALS_ABI, functionName: 'decimals', args: [] })
         return value !== undefined
       },
       hasTokenOneBehaviour: async () => {
-        const owner = await readOrThrow(chainId, {
-          address,
-          abi: OWNER_OF_ABI,
-          functionName: 'ownerOf',
-          args: [1n],
-        })
+        const owner = await readHere({ address, abi: OWNER_OF_ABI, functionName: 'ownerOf', args: [1n] })
         if (owner !== undefined) return true
-        const uri = await readOrThrow(chainId, {
-          address,
-          abi: ERC721_TOKEN_URI_ABI,
-          functionName: 'tokenURI',
-          args: [1n],
-        })
+        const uri = await readHere({ address, abi: ERC721_TOKEN_URI_ABI, functionName: 'tokenURI', args: [1n] })
         return uri !== undefined
       },
     })
@@ -229,37 +245,47 @@ export function createItemImageService(
   const tokenUriOf = async (
     request: ItemImageRequest & { tokenNumber: bigint },
     standard: ItemStandard,
+    deadline: AbortSignal,
   ): Promise<string | undefined> => {
     const isErc1155 = standard === 'erc1155'
-    const value = await readOrThrow(request.chainId, {
-      address: request.address,
-      abi: isErc1155 ? ERC1155_URI_ABI : ERC721_TOKEN_URI_ABI,
-      functionName: isErc1155 ? 'uri' : 'tokenURI',
-      args: [request.tokenNumber],
-    })
+    const value = await readOrThrow(
+      request.chainId,
+      {
+        address: request.address,
+        abi: isErc1155 ? ERC1155_URI_ABI : ERC721_TOKEN_URI_ABI,
+        functionName: isErc1155 ? 'uri' : 'tokenURI',
+        args: [request.tokenNumber],
+      },
+      deadline,
+    )
     if (typeof value !== 'string') return undefined
     return isErc1155 ? substituteErc1155Id(value, request.tokenNumber) : value
   }
 
   /** The collection picture: the `contractURI` document's image, through the same picture path. */
-  const collectionOf = async (request: ItemImageRequest, key: string): Promise<ItemImageAnswer> => {
-    const value = await readOrThrow(request.chainId, {
-      address: request.address,
-      abi: CONTRACT_URI_ABI,
-      functionName: 'contractURI',
-      args: [],
-    })
+  const collectionOf = async (
+    request: ItemImageRequest,
+    key: string,
+    deadline: AbortSignal,
+  ): Promise<ItemImageAnswer> => {
+    const value = await readOrThrow(
+      request.chainId,
+      { address: request.address, abi: CONTRACT_URI_ABI, functionName: 'contractURI', args: [] },
+      deadline,
+    )
     if (typeof value !== 'string') return rememberNotFound(key, 'no-collection-picture')
-    return pictureOf(value, key)
+    return pictureOf(value, key, deadline)
   }
 
-  const pictureOf = async (tokenUri: string, key: string): Promise<ItemImageAnswer> => {
-    const source = await resolveItemImageSource(tokenUri, { fetchText: dependencies.fetchText })
+  const pictureOf = async (tokenUri: string, key: string, deadline: AbortSignal): Promise<ItemImageAnswer> => {
+    const source = await resolveItemImageSource(tokenUri, {
+      fetchText: (uri) => dependencies.fetchText(uri, { deadline }),
+    })
     if (!source) return rememberNotFound(key, 'no-picture')
     if (source.kind === 'embedded') return sanitizedEmbedded(source.bytes, key)
     // The format is read from the bytes the loader returns, never from the address.
-    const loaded = await dependencies.loadRemote({ uri: source.uri, ext: '' })
-    if (loaded === REMOTE_IMAGE_SHED) return { kind: 'unavailable' }
+    const loaded = await dependencies.loadRemote({ uri: source.uri, ext: '', deadline })
+    if (loaded === REMOTE_IMAGE_SHED) return unavailable('picture shed')
     // A definite refusal (a bad file, an oversized body, a non-success answer) is kept. A timeout or a 429 or
     // 5xx is shed by the loader, so it returns above as unavailable and nothing is kept.
     if (loaded === null) return rememberNotFound(key, 'refused-picture')
@@ -280,16 +306,20 @@ export function createItemImageService(
       return picture
     }
     if (attempt.status === 'refused' || attempt.status === 'cut-off') return rememberNotFound(key, 'refused-picture')
-    return { kind: 'unavailable' }
+    return unavailable('sanitizer unavailable')
   }
 
-  const answerUncached = async (request: ItemImageRequest, key: string): Promise<ItemImageAnswer> => {
-    if (request.tokenNumber === null) return collectionOf(request, key)
-    const standard = await standardOf(request.chainId, request.address)
+  const answerUncached = async (
+    request: ItemImageRequest,
+    key: string,
+    deadline: AbortSignal,
+  ): Promise<ItemImageAnswer> => {
+    if (request.tokenNumber === null) return collectionOf(request, key, deadline)
+    const standard = await standardOf(request.chainId, request.address, deadline)
     if (!standard) return rememberNotFound(key, 'not-an-item-contract')
-    const tokenUri = await tokenUriOf({ ...request, tokenNumber: request.tokenNumber }, standard)
+    const tokenUri = await tokenUriOf({ ...request, tokenNumber: request.tokenNumber }, standard, deadline)
     if (tokenUri === undefined) return rememberNotFound(key, 'no-such-token')
-    return pictureOf(tokenUri, key)
+    return pictureOf(tokenUri, key, deadline)
   }
 
   return answer
