@@ -68,6 +68,9 @@ export function createChainReader({
     transport: fallback(urls.map((url) => http(url, { timeout: timeoutMs, retryCount: 0 }))),
   })
   return async (request, { deadline = NO_DEADLINE } = {}) => {
+    // An expired request makes no call. A call that is running when the deadline passes is not cancelled
+    // (viem's readContract takes no signal); the transport's timeoutMs bounds it.
+    if (deadline.aborted) return { ok: false, reason: 'unavailable' }
     try {
       const call = read(client, { ...request, gas: gasCap } as Parameters<typeof readContract>[1])
       const value: unknown = await untilAborted(call, deadline)

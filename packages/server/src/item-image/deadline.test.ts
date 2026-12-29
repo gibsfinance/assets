@@ -16,6 +16,21 @@ describe('untilAborted', () => {
     await expect(untilAborted(new Promise(() => {}), controller.signal)).rejects.toBeInstanceOf(DeadlinePassed)
   })
 
+  it('handles a task that fails after an expired deadline was already reported', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const unhandled: unknown[] = []
+    const record = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', record)
+    let failTask = (_error: Error) => {}
+    const task = new Promise<never>((_resolve, reject) => (failTask = reject))
+    await expect(untilAborted(task, controller.signal)).rejects.toBeInstanceOf(DeadlinePassed)
+    failTask(new Error('late failure'))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    process.off('unhandledRejection', record)
+    expect(unhandled).toEqual([])
+  })
+
   it('fails when the deadline passes while the task is still running', async () => {
     const controller = new AbortController()
     const waiting = untilAborted(new Promise(() => {}), controller.signal)

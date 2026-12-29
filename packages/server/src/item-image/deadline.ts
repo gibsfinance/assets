@@ -23,7 +23,11 @@ export class DeadlinePassed extends Error {
  * @returns The task's result, or a `DeadlinePassed` rejection.
  */
 export function untilAborted<Value>(task: Promise<Value>, deadline: AbortSignal): Promise<Value> {
-  if (deadline.aborted) return Promise.reject(new DeadlinePassed())
+  if (deadline.aborted) {
+    // The task's own rejection would otherwise be unhandled, which stops the process.
+    task.catch(() => {})
+    return Promise.reject(new DeadlinePassed())
+  }
   return new Promise<Value>((resolve, reject) => {
     const stop = (): void => reject(new DeadlinePassed())
     deadline.addEventListener('abort', stop, { once: true })
