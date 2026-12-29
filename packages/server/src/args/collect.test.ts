@@ -16,6 +16,8 @@ const baseArgv = {
   rpc56: [] as string[],
   rpc11155111: [] as string[],
   rpc943: [] as string[],
+  rpc8453: [] as string[],
+  rpc84532: [] as string[],
 }
 
 describe('collect', () => {

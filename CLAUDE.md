@@ -133,6 +133,8 @@ falls back to the default.
 | `DOCS_HOSTNAMES` | empty (off) | comma-separated host names that get the documentation site instead of the application (see "Documentation Site") |
 | `SOLANA_RPC_URL` | `https://api.mainnet-beta.solana.com` | `solana-metadata`: JSON-RPC address that reads mint accounts; may carry a key, so never logged; an address that is not http or https falls back to the default |
 | `SOLANA_RPC_INTERVAL_MS` | `250` | `solana-metadata`: gap between JSON-RPC requests, in milliseconds |
+| `RPC_8453` | `https://mainnet.base.org` | Base (chain 8453) read endpoints, comma-separated, tried in order. Used by pin checks and the billing reads |
+| `RPC_84532` | `https://sepolia.base.org` | Base Sepolia (chain 84532) read endpoints, comma-separated, tried in order. Used by pin checks and the billing reads on the test network |
 | `BILLING_PAY_TO` | unset (billing off) | billing: EVM address that receives top-ups; setting it turns billing on (`billing/settings.ts`) |
 | `BILLING_NETWORK` | `base-sepolia` | billing: `base-sepolia` (test network) or `base`; any other value stops start-up |
 | `BILLING_FACILITATOR_URL` | `https://x402.org/facilitator` on `base-sepolia`, none on `base` | billing: x402 facilitator; required on `base` when billing is on |
