@@ -20,6 +20,12 @@ const listName = 'Solana: issuer metadata'
 /** Tokens stored at once while the list is walked. */
 const INSERT_CONCURRENCY = 8
 
+/**
+ * Longest wait for one logo download. The default is 3 s, which made a slow issuer host's logo a
+ * permanent miss (the sampled miss rate was about 3 % of logos). This pass has no deadline of its own.
+ */
+const LOGO_TIMEOUT_MILLISECONDS = 10_000
+
 const settings = readSolanaMetadataSettings(process.env)
 const solanaRpc = createSolanaRpc({
   rpcUrl: settings.rpcUrl,
@@ -130,6 +136,7 @@ class SolanaMetadataCollector extends BaseCollector {
             providerKey,
             listLicense: prepared.license,
             signal,
+            imageTimeoutMilliseconds: LOGO_TIMEOUT_MILLISECONDS,
             token: {
               name: token.name,
               symbol: token.symbol,

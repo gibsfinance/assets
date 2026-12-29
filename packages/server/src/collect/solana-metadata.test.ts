@@ -136,6 +136,7 @@ describe('solana-metadata collect', () => {
         originalUri: 'https://issuer.example/a.png',
         providerKey: 'solana-metadata',
         listLicense: 'CC0',
+        imageTimeoutMilliseconds: 10_000,
         token: { name: 'Alpha', symbol: 'Alp', decimals: 6, networkId: NETWORK_ID, providedId: 'MintA' },
       }),
     )
