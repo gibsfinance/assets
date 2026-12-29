@@ -30,7 +30,7 @@ import {
 } from '../account/pins-api'
 import { createPaymentFetch, injectedWallet, signInWithWallet, switchWalletChain } from '../account/wallet'
 import { describeAccountError } from '../utils/account'
-import { pinKey } from '../utils/pins'
+import { pinChainName, pinKey } from '../utils/pins'
 import { truncateAddress } from '../utils/formatting'
 
 /** Days of usage the overview chart shows. */
@@ -163,7 +163,10 @@ export default function Account() {
   const add = useMutation({
     mutationFn: (next: PinDraft) => addPin(next.chainId, next.address),
     onSuccess: (result) => {
-      if (result.kind === 'added') void refreshPins()
+      if (result.kind !== 'added') return
+      // The first day is charged on pin, so the balance changes with the list.
+      void refreshPins()
+      void refreshAccount()
     },
   })
   const remove = useMutation({
@@ -242,7 +245,7 @@ export default function Account() {
             <TopUpSection
               billing={billing}
               billingOff={topUp.data?.kind === 'billing-off'}
-              networkName={billing.data?.network.name ?? null}
+              networkName={billing.data ? pinChainName(billing.data.network.chainId) : null}
               pending={topUp.isPending}
               error={topUp.isError ? describeAccountError(topUp.error) : null}
               notice={topUpNotice(topUp.data)}
