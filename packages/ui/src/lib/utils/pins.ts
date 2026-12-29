@@ -40,6 +40,23 @@ const CONTRACT_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/
  */
 export const pinChainName = (chainId: number): string => CHAIN_NAMES[chainId] ?? `Chain ${chainId}`
 
+/** How each item standard is written for a person. An unlisted value is shown as it came. */
+const STANDARD_NAMES: Readonly<Record<string, string>> = {
+  erc721: 'ERC-721',
+  erc1155: 'ERC-1155',
+  erc404: 'ERC-404',
+  erc3525: 'ERC-3525',
+  erc6909: 'ERC-6909',
+}
+
+/**
+ * The name of an item standard as a person reads it: `erc721` shows as `ERC-721`.
+ *
+ * @param standard - The standard as the server reports it.
+ * @returns The display name.
+ */
+export const standardName = (standard: string): string => STANDARD_NAMES[standard] ?? standard
+
 /** The chains a contract can be pinned on. The payment network is one of them, so a pin needs no second chain. */
 export const PIN_CHAINS: readonly PinChain[] = [1, 8453, 84532, 369].map((chainId) => ({
   chainId,

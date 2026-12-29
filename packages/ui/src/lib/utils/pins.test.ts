@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contractAddressProblem, formatDayCount, isLowBalance, pinChainName, transactionExplorerUrl } from './pins'
+import { contractAddressProblem, formatDayCount, isLowBalance, pinChainName, transactionExplorerUrl , standardName } from './pins'
 
 describe('pinChainName', () => {
   it('names a listed chain and falls back to its identifier', () => {
@@ -42,5 +42,16 @@ describe('transactionExplorerUrl', () => {
   it('links the transaction on a known chain, and has no link for an unknown chain', () => {
     expect(transactionExplorerUrl(8453, '0xabc')).toBe('https://basescan.org/tx/0xabc')
     expect(transactionExplorerUrl(999, '0xabc')).toBeNull()
+  })
+})
+
+describe('standardName', () => {
+  it('writes a known standard the way a person reads it', () => {
+    expect(standardName('erc721')).toBe('ERC-721')
+    expect(standardName('erc1155')).toBe('ERC-1155')
+  })
+
+  it('shows an unlisted standard as it came, so none is hidden', () => {
+    expect(standardName('erc9999')).toBe('erc9999')
   })
 })

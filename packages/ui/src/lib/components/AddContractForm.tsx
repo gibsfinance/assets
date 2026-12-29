@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { formatCost } from '../utils/account'
-import { contractAddressProblem, PIN_CHAINS, pinChainName, pinDraftFrom, type PinDraft } from '../utils/pins'
+import { contractAddressProblem, PIN_CHAINS, pinChainName, pinDraftFrom, standardName, type PinDraft } from '../utils/pins'
 import ChainMenu from './ChainMenu'
 import { PreviewImage } from './PinnedContracts'
 
@@ -78,7 +78,7 @@ function PreviewPanel({ preview, draft }: { preview: PinPreviewState; draft: Pin
       <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
         <div className="flex flex-col gap-0.5">
           <dt className="whitespace-nowrap text-xs text-content-muted">Token standard</dt>
-          <dd className="whitespace-nowrap text-content-strong">{preview.standard}</dd>
+          <dd className="whitespace-nowrap text-content-strong">{standardName(preview.standard)}</dd>
         </div>
         <div className="flex flex-col gap-0.5">
           <dt className="whitespace-nowrap text-xs text-content-muted">Cost from your credit</dt>

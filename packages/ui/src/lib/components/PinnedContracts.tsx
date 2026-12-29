@@ -3,7 +3,7 @@ import type { Pin } from '../account/pins-api'
 import { getApiUrl } from '../utils'
 import { formatBytes, truncateAddress } from '../utils/formatting'
 import { formatCost } from '../utils/account'
-import { pinChainName, pinKey } from '../utils/pins'
+import { pinChainName, pinKey, standardName } from '../utils/pins'
 import CopyButton from './CopyButton'
 
 /** The pinned-contracts list's state: loading, failed, or the pins with the removal in progress. */
@@ -81,7 +81,7 @@ function PinRow({ pin, removing, onRemove }: { pin: Pin; removing: boolean; onRe
           <CopyButton variant="icon" text={pin.address} label="Copy address" />
         </div>
         {pin.name !== null && <span className="font-mono text-sm text-content-muted">{short}</span>}
-        <span className="text-sm text-content-muted">{pin.standard ?? 'Standard not recorded'}</span>
+        <span className="text-sm text-content-muted">{pin.standard === null ? 'Standard not recorded' : standardName(pin.standard)}</span>
       </div>
       <dl className="grid flex-1 grid-cols-2 gap-x-8 gap-y-4 text-sm sm:grid-cols-4">
         <Stat label="Items stored">{pin.itemsStored.toLocaleString('en-US')}</Stat>
