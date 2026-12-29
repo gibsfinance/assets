@@ -23,6 +23,7 @@ import type { ItemImageRequest } from './item-image'
 export type StoredItemRequest = ItemImageRequest & { tokenNumber: bigint }
 import { fitsWithinSlot } from '../billing/pins'
 import { createRequestCounter } from './request-counter'
+import { createConcurrencyGate, GATE_FULL, type ConcurrencyGate } from '../server/image/concurrency-gate'
 
 /**
  * How long a stored item's last request time is kept as written. A request inside this window does not write
@@ -39,6 +40,25 @@ const EVICTION_BATCH_ROWS = 100
  * and publishing locks.
  */
 const PINNED_WRITE_LOCK_KEY = 4_716_150_021
+
+/** Pinned writes this process runs at once. A write past the line below is dropped, since storing is best effort. */
+const PINNED_WRITE_CONCURRENCY = 4
+const PINNED_WRITE_QUEUE = 16
+
+/** How long a pinned write waits for the pin lock and the pin row. Past it the picture is served without being stored. */
+const PINNED_WRITE_LOCK_WAIT_MS = 2000
+
+/** Postgres's `lock_not_available`: a statement gave up waiting for a lock. */
+const LOCK_NOT_AVAILABLE = '55P03'
+
+/** The `code` on an error, or undefined when it has none. */
+const errorCode = (error: unknown): unknown => (error instanceof Object && 'code' in error ? error.code : undefined)
+
+/** Whether a query gave up waiting for a lock, directly or as the cause of an error the query layer wrapped. */
+const isLockTimeout = (error: unknown): boolean => {
+  const cause = error instanceof Object && 'cause' in error ? error.cause : undefined
+  return errorCode(error) === LOCK_NOT_AVAILABLE || errorCode(cause) === LOCK_NOT_AVAILABLE
+}
 
 /** Where a query runs: the database, or a transaction on it. */
 type Executor = DrizzleDB | DrizzleTx
@@ -92,6 +112,8 @@ export interface ItemStoreDependencies {
   store: BlobStore
   now: () => number
   settings: ItemStoreSettings
+  /** Runs the pinned writes. Defaults to a gate of `PINNED_WRITE_CONCURRENCY` with a line of `PINNED_WRITE_QUEUE`. */
+  pinnedWriteGate?: ConcurrencyGate
 }
 
 /** A contract whose items are stored and never evicted. */
@@ -181,7 +203,23 @@ export function needsTouch(lastRequestedAtMs: number, nowMs: number, intervalMs:
  * @param dependencies See {@link ItemStoreDependencies}.
  * @returns The store.
  */
-export function createItemStore({ database, store, now, settings }: ItemStoreDependencies): ItemStore {
+export function createItemStore({
+  database,
+  store,
+  now,
+  settings,
+  pinnedWriteGate = createConcurrencyGate({ limit: PINNED_WRITE_CONCURRENCY, maxQueue: PINNED_WRITE_QUEUE }),
+}: ItemStoreDependencies): ItemStore {
+  const reportedLockTimeouts = new Set<string>()
+  /** Logs a lock timeout once per distinct message, so a busy pin does not fill the log. */
+  const reportLockTimeout = (message: string): void => {
+    if (reportedLockTimeouts.has(message)) return
+    reportedLockTimeouts.add(message)
+    log(
+      'item store: a pinned write timed out waiting for a lock, the picture was served without storing it: %s',
+      message,
+    )
+  }
   const counter = createRequestCounter({
     now,
     windowMs: settings.hotWindowMs,
@@ -241,6 +279,22 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
       itemCap: settings.slotItemCap,
       byteCap: settings.slotByteCap,
     })
+  }
+
+  /**
+   * Whether one more picture fits the pinned bound and, for an owned pin, its slot. It runs unlocked as a pre-check,
+   * and under the pin lock as the decision.
+   */
+  const pinnedRoomFor = async (
+    executor: Executor,
+    request: StoredItemRequest,
+    contract: string,
+    picture: StoredPicture,
+    ownerId: string | null,
+  ): Promise<boolean> => {
+    if ((await countWithReason(executor, 'pinned')) >= settings.pinnedMaxItems) return false
+    // An owned pin stays within its slot; an admin pin has only the global bound.
+    return ownerId === null || (await fitsOwnedSlot(executor, request, contract, picture))
   }
 
   /** Writes the row that names a stored picture. A row that exists is updated to the new bytes. */
@@ -340,6 +394,8 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
     seenOwnerId: string | null,
   ): Promise<PinnedWriteOutcome> =>
     database.transaction(async (tx) => {
+      // Bounds the wait for both locks below; a longer wait fails the transaction with 55P03.
+      await tx.execute(sql.raw(`set local lock_timeout = ${PINNED_WRITE_LOCK_WAIT_MS}`))
       await tx.execute(sql`select pg_advisory_xact_lock(${PINNED_WRITE_LOCK_KEY})`)
       const [pin] = await tx
         .select({ ownerId: s.itemPinnedContract.ownerId })
@@ -347,9 +403,7 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
         .where(and(eq(s.itemPinnedContract.chainId, request.chainId), eq(s.itemPinnedContract.contract, contract)))
         .for('update')
       if (pin === undefined || pin.ownerId !== seenOwnerId) return 'unpinned'
-      if ((await countWithReason(tx, 'pinned')) >= settings.pinnedMaxItems) return 'full'
-      // An owned pin stays within its slot; an admin pin has only the global bound.
-      if (pin.ownerId !== null && !(await fitsOwnedSlot(tx, request, contract, picture))) return 'full'
+      if (!(await pinnedRoomFor(tx, request, contract, picture, pin.ownerId))) return 'full'
       await upsertPicture(tx, request, stat, picture, 'pinned')
       return 'stored'
     })
@@ -358,9 +412,15 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
     const contract = normalizeContract(request.address)
     const pin = await pinOwnerOf(request.chainId, contract)
     if (pin === undefined) return storeHot(request, contract, picture)
+    // A full pin is refused here, before any bytes are written. The locked check in `writeIfStillPinned` decides.
+    if (!(await pinnedRoomFor(database, request, contract, picture, pin.ownerId))) return
     // The bytes are stored before the row is decided. A refused offer leaves an unreferenced file, which `images gc` removes.
-    const stat = await store.put(picture.bytes)
-    const outcome = await writeIfStillPinned(request, contract, picture, stat, pin.ownerId)
+    const outcome = await pinnedWriteGate.run(async () => {
+      const stat = await store.put(picture.bytes)
+      return writeIfStillPinned(request, contract, picture, stat, pin.ownerId)
+    })
+    // Too many pinned writes are already running in this process: the picture is served without being stored.
+    if (outcome === GATE_FULL) return
     // The pin was released or changed after the lookup, so the picture is now a hot request.
     if (outcome === 'unpinned') return storeHot(request, contract, picture)
     // 'full': a pinned or slot bound refuses the picture, and the request is proxied.
@@ -397,6 +457,10 @@ export function createItemStore({ database, store, now, settings }: ItemStoreDep
       try {
         await storeOffered(request, picture)
       } catch (error) {
+        if (isLockTimeout(error)) {
+          reportLockTimeout(String(error))
+          return
+        }
         log('item store: write failed, the picture was served without storing it: %s', String(error))
       }
     },

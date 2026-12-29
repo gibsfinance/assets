@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -26,6 +26,7 @@ const migrationsFolder = path.join(here, '..', '..', 'drizzle')
 const OWNER = '0x00000000000000000000000000000000000000a1'
 const CHAIN_ID = 84532
 const CONTRACT = '0x00000000000000000000000000000000000000d5'
+const LOCKED_CONTRACT = '0x00000000000000000000000000000000000000d6'
 const SLOT_ITEM_CAP = 3
 const PICTURE = { mediaType: 'image/png', bytes: Buffer.from('89504e470d0a1a0a', 'hex') }
 const SETTINGS: ItemStoreSettings = {
@@ -67,5 +68,17 @@ describe.skipIf(!databaseUrl)('item offers to an owned pin on Postgres', () => {
       .from(schema.itemImage)
       .where(eq(schema.itemImage.contract, CONTRACT))
     expect(rows).toEqual(Array.from({ length: SLOT_ITEM_CAP }, () => ({ reason: 'pinned' })))
+  })
+
+  it('gives up on a pinned write that waits past the lock timeout, and stores nothing', async () => {
+    await db.insert(schema.itemPinnedContract).values({ chainId: CHAIN_ID, contract: LOCKED_CONTRACT, ownerId: OWNER })
+    const items = createItemStore({ database: db, store: createMemoryBlobStore(), now: Date.now, settings: SETTINGS })
+    // Another transaction holds the pin row, so the pinned write waits on it until the lock timeout.
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from item_pinned_contract where contract = ${LOCKED_CONTRACT} for update`)
+      await items.offer({ chainId: CHAIN_ID, address: LOCKED_CONTRACT, tokenNumber: 1n }, PICTURE)
+    })
+    const rows = await db.select().from(schema.itemImage).where(eq(schema.itemImage.contract, LOCKED_CONTRACT))
+    expect(rows).toEqual([])
   })
 })

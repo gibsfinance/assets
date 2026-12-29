@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDrizzleHarness, renderSql, sqlParams } from '../db/__testing__/drizzle-harness'
 import { createMemoryBlobStore } from '../image-store/__testing__/memory-store'
+import { createConcurrencyGate } from '../server/image/concurrency-gate'
+import { log } from '../logger'
 import {
   chooseHotEvictions,
   createItemStore,
@@ -16,8 +18,14 @@ const harness = createDrizzleHarness()
 const fakeDatabase = harness.db as never
 vi.mock('../db/drizzle', () => ({ getDrizzle: () => harness.db }))
 vi.mock('../image-store', () => ({ getImageStore: () => ({}) }))
+vi.mock('../logger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../logger')>()),
+  log: vi.fn(),
+}))
 
 const CONTRACT = '0x00000000000000000000000000000000000000aa'
+const OWNER = '0x00000000000000000000000000000000000000a1'
+const OTHER = '0x00000000000000000000000000000000000000b2'
 const PICTURE = { mediaType: 'image/png', bytes: Buffer.from('89504e470d0a1a0a', 'hex') }
 const request = (tokenNumber: bigint) => ({ chainId: 1, address: CONTRACT as `0x${string}`, tokenNumber })
 const settings: ItemStoreSettings = {
@@ -54,15 +62,24 @@ const queriesOf = (root: string) => harness.queries.filter((query) => query.root
 const argsOf = (query: { steps: { method: string; args: unknown[] }[] }, method: string) =>
   query.steps.find((step) => step.method === method)?.args[0]
 
-/** Queues what a pinned offer reads: the pin the lookup sees, the advisory lock, then the pin row under its lock. */
-const lockedPin = (ownerId: string | null) => {
-  harness.queueResult([{ ownerId }])
+/** Queues the pin lookup a pinned offer makes first. */
+const pinFound = (ownerId: string | null) => harness.queueResult([{ ownerId }])
+/** Queues a pinned count, as the unlocked pre-check or the locked check reads it. */
+const pinnedCount = (count: number) => harness.queueResult([{ count }])
+/** Queues an owned pin's slot usage, as the unlocked pre-check or the locked check reads it. */
+const slotUsage = (count: number, bytes: string) => harness.queueResult([{ count, bytes }])
+/** Queues a locked write: the lock timeout, the advisory lock, then the pin row read under its row lock. */
+const lockedPinRow = (rows: { ownerId: string | null }[]) => {
   harness.queueResult([])
-  harness.queueResult([{ ownerId }])
+  harness.queueResult([])
+  harness.queueResult(rows)
 }
+/** A Postgres lock timeout, as the driver reports it. */
+const lockTimeout = () => Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' })
 
 beforeEach(() => {
   harness.reset()
+  vi.mocked(log).mockClear()
 })
 
 describe('pure helpers', () => {
@@ -214,26 +231,31 @@ describe('reads of a stored item', () => {
 
 describe('pinned contracts', () => {
   it('stores a pinned contract picture on its first request, as pinned, and evicts nothing', async () => {
-    const { item } = build()
-    lockedPin(null)
-    harness.queueResult([{ count: 0 }])
+    const { item, store } = build()
+    pinFound(null)
+    pinnedCount(0)
+    lockedPinRow([{ ownerId: null }])
+    pinnedCount(0)
     harness.queueResult([])
     await item.offer(request(3n), PICTURE)
     const insert = queriesOf('insert')
     expect(insert).toHaveLength(1)
     expect(argsOf(insert[0], 'values')).toMatchObject({ reason: 'pinned', tokenNumber: '3' })
-    // The write runs in one transaction that takes the advisory lock first, so the bounds are read under it.
+    // The write runs in one transaction that sets the lock timeout and takes the advisory lock, then reads the bounds.
     expect(queriesOf('transaction')).toHaveLength(1)
-    expect(queriesOf('execute')).toHaveLength(1)
+    expect(queriesOf('execute')).toHaveLength(2)
     expect(queriesOf('delete')).toHaveLength(0)
+    expect(store.blobs.size).toBe(1)
   })
 
-  it('stores nothing for a pinned contract past the pinned bound, and proxies it instead', async () => {
-    const { item } = build()
-    lockedPin(null)
-    harness.queueResult([{ count: 5 }])
+  it('stores nothing for a pinned contract past the pinned bound, and writes no bytes', async () => {
+    const { item, store } = build()
+    pinFound(null)
+    pinnedCount(5)
     await item.offer(request(3n), PICTURE)
+    expect(queriesOf('transaction')).toHaveLength(0)
     expect(queriesOf('insert')).toHaveLength(0)
+    expect(store.blobs.size).toBe(0)
   })
 
   it('pins a contract and marks its stored hot pictures as pinned', async () => {
@@ -305,24 +327,14 @@ describe('serving a stored picture', () => {
   })
 
   it('does not throw when a picture cannot be written, so the response is still sent', async () => {
-    // The pinned check and the count pass through the harness; the write itself throws.
-    const database = new Proxy(harness.db as object, {
-      get: (target, key) =>
-        key === 'insert'
-          ? () => {
-              throw new Error('disk full')
-            }
-          : Reflect.get(target, key),
-    })
-    const failing = createItemStore({
-      database: database as never,
-      store: createMemoryBlobStore(),
-      now: () => 1,
-      settings,
-    })
-    harness.queueResult([{ ownerId: null }])
-    harness.queueResult([{ count: 0 }])
-    await expect(failing.offer(request(4n), PICTURE)).resolves.toBeUndefined()
+    const { item } = build()
+    pinFound(null)
+    pinnedCount(0)
+    lockedPinRow([{ ownerId: null }])
+    pinnedCount(0)
+    harness.queueRejection(new Error('disk full'))
+    await expect(item.offer(request(4n), PICTURE)).resolves.toBeUndefined()
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('write failed'), 'Error: disk full')
   })
 })
 
@@ -350,39 +362,55 @@ describe('itemStore', () => {
 })
 
 describe('owned pin slot caps', () => {
-  const OWNER = '0x00000000000000000000000000000000000000a1'
-  const usage = (count: number, bytes: string) => {
-    lockedPin(OWNER)
-    harness.queueResult([{ count: 0 }])
-    harness.queueResult([{ count, bytes }])
-  }
-
   it('stores a picture for an owned pin that fits both caps', async () => {
     const { item } = build()
-    usage(1, '10')
+    pinFound(OWNER)
+    pinnedCount(0)
+    slotUsage(1, '10')
+    lockedPinRow([{ ownerId: OWNER }])
+    pinnedCount(0)
+    slotUsage(1, '10')
     harness.queueResult([])
     await item.offer(request(3n), PICTURE)
     expect(queriesOf('insert')).toHaveLength(1)
   })
 
-  it('refuses a picture for an owned pin already at its item cap', async () => {
-    const { item } = build({ slotItemCap: 2 })
-    usage(2, '10')
+  it('refuses a picture for an owned pin already at its item cap, before writing any bytes', async () => {
+    const { item, store } = build({ slotItemCap: 2 })
+    pinFound(OWNER)
+    pinnedCount(0)
+    slotUsage(2, '10')
     await item.offer(request(3n), PICTURE)
     expect(queriesOf('insert')).toHaveLength(0)
+    expect(queriesOf('transaction')).toHaveLength(0)
+    expect(store.blobs.size).toBe(0)
   })
 
-  it('refuses a picture for an owned pin whose bytes would pass its byte cap', async () => {
-    const { item } = build({ slotByteCap: 20 })
-    usage(1, '15')
+  it('refuses a picture for an owned pin whose bytes would pass its byte cap, before writing any bytes', async () => {
+    const { item, store } = build({ slotByteCap: 20 })
+    pinFound(OWNER)
+    pinnedCount(0)
+    slotUsage(1, '15')
     await item.offer(request(3n), PICTURE)
     expect(queriesOf('insert')).toHaveLength(0)
+    expect(store.blobs.size).toBe(0)
+  })
+
+  it('refuses a picture when the pinned bound is full, before writing any bytes', async () => {
+    const { item, store } = build({ pinnedMaxItems: 1 })
+    pinFound(OWNER)
+    pinnedCount(1)
+    await item.offer(request(3n), PICTURE)
+    expect(store.blobs.size).toBe(0)
+    expect(queriesOf('transaction')).toHaveLength(0)
   })
 
   it('leaves an admin pin unaffected by the slot caps', async () => {
     const { item } = build({ slotItemCap: 0, slotByteCap: 0 })
-    lockedPin(null)
-    harness.queueResult([{ count: 0 }])
+    pinFound(null)
+    pinnedCount(0)
+    lockedPinRow([{ ownerId: null }])
+    pinnedCount(0)
     harness.queueResult([])
     await item.offer(request(3n), PICTURE)
     expect(queriesOf('insert')).toHaveLength(1)
@@ -390,18 +418,21 @@ describe('owned pin slot caps', () => {
 })
 
 describe('a pin that changes between the lookup and the write', () => {
-  const OWNER = '0x00000000000000000000000000000000000000a1'
-  const OTHER = '0x00000000000000000000000000000000000000b2'
-
   it('checks the slot under the pin lock, so a cap reached after the lookup refuses the picture', async () => {
     const { item } = build({ slotItemCap: 2 })
-    lockedPin(OWNER)
-    harness.queueResult([{ count: 0 }])
-    harness.queueResult([{ count: 2, bytes: '10' }])
+    pinFound(OWNER)
+    pinnedCount(0)
+    slotUsage(1, '10')
+    lockedPinRow([{ ownerId: OWNER }])
+    pinnedCount(0)
+    slotUsage(2, '10')
     await item.offer(request(3n), PICTURE)
     expect(harness.queries.map((query) => query.root)).toEqual([
       'select',
+      'select',
+      'select',
       'transaction',
+      'execute',
       'execute',
       'select',
       'select',
@@ -412,9 +443,10 @@ describe('a pin that changes between the lookup and the write', () => {
 
   it('writes the picture as hot when the pin vanished after the lookup', async () => {
     const { item } = build({ hotRequestThreshold: 0 })
-    harness.queueResult([{ ownerId: OWNER }])
-    harness.queueResult([])
-    harness.queueResult([])
+    pinFound(OWNER)
+    pinnedCount(0)
+    slotUsage(0, '0')
+    lockedPinRow([])
     harness.queueResult([])
     harness.queueResult([{ count: 0, bytes: '0' }])
     await item.offer(request(3n), PICTURE)
@@ -425,9 +457,10 @@ describe('a pin that changes between the lookup and the write', () => {
 
   it('writes the picture as hot when the pin now names another owner', async () => {
     const { item } = build({ hotRequestThreshold: 0 })
-    harness.queueResult([{ ownerId: OWNER }])
-    harness.queueResult([])
-    harness.queueResult([{ ownerId: OTHER }])
+    pinFound(OWNER)
+    pinnedCount(0)
+    slotUsage(0, '0')
+    lockedPinRow([{ ownerId: OTHER }])
     harness.queueResult([])
     harness.queueResult([{ count: 0, bytes: '0' }])
     await item.offer(request(3n), PICTURE)
@@ -436,18 +469,70 @@ describe('a pin that changes between the lookup and the write', () => {
 
   it('writes nothing as pinned when the pin vanished and the request is at or below the hot threshold', async () => {
     const { item } = build()
-    harness.queueResult([{ ownerId: OWNER }])
-    harness.queueResult([])
-    harness.queueResult([])
+    pinFound(OWNER)
+    pinnedCount(0)
+    slotUsage(0, '0')
+    lockedPinRow([])
     await item.offer(request(3n), PICTURE)
     expect(queriesOf('insert')).toHaveLength(0)
   })
 })
 
-describe('releasing an owned pin', () => {
-  const OWNER = '0x00000000000000000000000000000000000000a1'
-  const OTHER = '0x00000000000000000000000000000000000000b2'
+describe('pinned write timeouts and the pinned write line', () => {
+  it('stores nothing when the pinned write times out waiting for a lock, and logs the timeout once', async () => {
+    const { item } = build()
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      pinFound(null)
+      pinnedCount(0)
+      harness.queueRejection(lockTimeout())
+      await expect(item.offer(request(3n), PICTURE)).resolves.toBeUndefined()
+    }
+    expect(queriesOf('insert')).toHaveLength(0)
+    const timeoutLogs = vi.mocked(log).mock.calls.filter(([format]) => String(format).includes('timed out'))
+    expect(timeoutLogs).toHaveLength(1)
+  })
 
+  it('reads a lock timeout that the query layer wrapped, as its cause', async () => {
+    const { item } = build()
+    pinFound(null)
+    pinnedCount(0)
+    harness.queueRejection(Object.assign(new Error('Failed query'), { cause: lockTimeout() }))
+    await item.offer(request(3n), PICTURE)
+    expect(queriesOf('insert')).toHaveLength(0)
+    expect(vi.mocked(log).mock.calls.filter(([format]) => String(format).includes('timed out'))).toHaveLength(1)
+  })
+
+  it('reports an error that is not a lock timeout as a write failure', async () => {
+    const { item } = build()
+    pinFound(null)
+    pinnedCount(0)
+    harness.queueRejection('boom')
+    await item.offer(request(3n), PICTURE)
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('write failed'), 'boom')
+  })
+
+  it('drops a pinned write when the pinned writes in this process are full, and stores nothing', async () => {
+    const store = createMemoryBlobStore()
+    const gate = createConcurrencyGate({ limit: 1, maxQueue: 0 })
+    // Holds the only slot for the rest of the test.
+    void gate.run(() => new Promise<never>(() => {}))
+    const item = createItemStore({
+      database: fakeDatabase,
+      store,
+      now: () => 1_000,
+      settings,
+      pinnedWriteGate: gate,
+    })
+    pinFound(null)
+    pinnedCount(0)
+    await item.offer(request(3n), PICTURE)
+    expect(store.blobs.size).toBe(0)
+    expect(queriesOf('transaction')).toHaveLength(0)
+    expect(queriesOf('insert')).toHaveLength(0)
+  })
+})
+
+describe('releasing an owned pin', () => {
   it('deletes the pin for its owner, demotes its pictures to hot, and reports released', async () => {
     const { item } = build()
     harness.queueResult([{ contract: CONTRACT }])
