@@ -49,6 +49,21 @@ export interface FollowDependencies {
 /** Chain reads one pass may make for one contract's token scan. Bounds a contract whose tokens are mostly stored. */
 export const PREWARM_SCAN_FACTOR = 10n
 
+/** A contract's prewarm stops after this many `unavailable` answers in a row, so a dead chain does not hold the pass. */
+export const PREWARM_UNAVAILABLE_LIMIT = 5
+
+/** How far one prewarm pass may go: the most pictures fetched, and the moment (epoch milliseconds) it must stop by. */
+export interface PrewarmLimits {
+  budget: number
+  deadline: number
+  now: () => number
+}
+
+/** Pictures fetched so far in one pass. Shared across contracts, and counted before each fetch. */
+interface PrewarmSpend {
+  fetched: number
+}
+
 /** ERC-721 Enumerable: the total number of tokens. */
 const TOTAL_SUPPLY_ABI = [
   { type: 'function', name: 'totalSupply', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
@@ -147,79 +162,87 @@ export async function reconcileFollowedContracts(
 }
 
 /**
- * Stores up to `budget` item pictures not yet stored, across the pinned configured contracts, in the order given.
- * One contract that fails is logged and the rest run.
+ * Stores up to `limits.budget` item pictures not yet stored, across the pinned configured contracts, in the order given.
+ * The pass stops at `limits.deadline`, checked before each item. One contract that fails is logged and the rest run.
  *
  * @param desired The configured contracts.
- * @param budget Most pictures fetched in this pass.
+ * @param limits The most pictures and the moment the pass must stop by.
  * @param dependencies The storage, the chain reads and the answer.
  * @returns How many pictures were fetched (stored or not).
  */
 export async function prewarmFollowedContracts(
   desired: readonly FollowedContract[],
-  budget: number,
+  limits: PrewarmLimits,
   dependencies: FollowDependencies,
 ): Promise<number> {
-  let spent = 0
+  const spend: PrewarmSpend = { fetched: 0 }
   for (const target of desired) {
-    if (spent >= budget) break
-    spent += await prewarmContract(target, budget - spent, dependencies).catch(() => {
+    if (spend.fetched >= limits.budget || limits.now() >= limits.deadline) break
+    await prewarmContract(target, limits, spend, dependencies).catch(() => {
       dependencies.log('item follow: %d:%s prewarm failed, progress kept', target.chainId, target.contract)
-      return 0
     })
   }
-  return spent
+  return spend.fetched
 }
 
 /**
  * Prewarms one contract. It needs a pin; the standard comes from the pin, or is detected when the pin has none.
+ * The spend is counted before each fetch, so a fetch that throws still uses its place in the budget.
  *
  * @param target The contract.
- * @param budget Most pictures fetched.
+ * @param limits The pass limits.
+ * @param spend The pass's running count, shared by every contract.
  * @param dependencies The rules' dependencies.
- * @returns How many pictures were fetched.
+ * @returns Nothing; the spend and the cursor are the result.
  */
 async function prewarmContract(
   target: FollowedContract,
-  budget: number,
+  limits: PrewarmLimits,
+  spend: PrewarmSpend,
   dependencies: FollowDependencies,
-): Promise<number> {
+): Promise<void> {
   const { storage, log } = dependencies
   const pin = await storage.pinFor(target)
-  if (pin === undefined) return 0
-  const standard = pin.standard ?? (await dependencies.detect(target))
+  if (pin === undefined) return
+  const standard = pin.standard !== null ? pin.standard : await dependencies.detect(target)
   if (standard === null) {
-    log('item follow: %d:%s follows no item standard, not prewarmed', target.chainId, target.contract)
-    return 0
+    skipWithoutStandard(target, log)
+    return
   }
   const read = await dependencies.readerFor(target.chainId)
   const address = target.contract as `0x${string}`
   const enumeration = await chooseEnumeration(standard, probesFor(read, address))
   if (enumeration.kind === 'none') {
     log('item follow: %d:%s not prewarmed, %s', target.chainId, target.contract, enumeration.reason)
-    return 0
+    return
   }
-  if (enumeration.total === 0n) return 0
+  if (enumeration.total === 0n) return
   const { total } = enumeration
   const start = await storage.readCursor(target)
   let steps = 0n
-  let spent = 0
+  let unavailableRun = 0
   try {
-    while (spent < budget && steps < total && steps < BigInt(budget) * PREWARM_SCAN_FACTOR) {
+    while (
+      spend.fetched < limits.budget &&
+      steps < total &&
+      steps < BigInt(limits.budget) * PREWARM_SCAN_FACTOR &&
+      limits.now() < limits.deadline &&
+      unavailableRun < PREWARM_UNAVAILABLE_LIMIT
+    ) {
       const index = (start + steps) % total
       const tokenNumber = await tokenAt(enumeration, index, read, address)
       if (tokenNumber === undefined) break
       steps += 1n
       if (await storage.isItemStored(target, tokenNumber)) continue
       const request = { chainId: target.chainId, address, tokenNumber }
+      spend.fetched += 1
       const answer = await dependencies.answer(target.chainId, request)
+      unavailableRun = answer.kind === 'unavailable' ? unavailableRun + 1 : 0
       if (answer.kind === 'image') await dependencies.offer(request, answer)
-      spent += 1
     }
   } finally {
     await storage.writeCursor(target, (start + steps) % total)
   }
-  return spent
 }
 
 /**
@@ -240,4 +263,14 @@ async function tokenAt(
   if (enumeration.kind === 'range') return enumeration.first + index
   const value = await readValue(read, { address, abi: TOKEN_BY_INDEX_ABI, functionName: 'tokenByIndex', args: [index] })
   return typeof value === 'bigint' ? value : undefined
+}
+
+/**
+ * Logs that a contract follows no item standard, so it is not prewarmed.
+ *
+ * @param target The contract.
+ * @param log The logger.
+ */
+function skipWithoutStandard(target: FollowedContract, log: FollowDependencies['log']): void {
+  log('item follow: %d:%s follows no item standard, not prewarmed', target.chainId, target.contract)
 }

@@ -20,6 +20,9 @@ const ok = (value: unknown): ContractReadOutcome => ({ ok: true, value })
 const refused: ContractReadOutcome = { ok: false, reason: 'reverted' }
 const image: ItemImageAnswer = { kind: 'image', mediaType: 'image/png', bytes: Buffer.from('p') }
 
+/** Limits with no wall-clock bound, for a budget of `budget` pictures. */
+const limits = (budget: number) => ({ budget, deadline: Number.POSITIVE_INFINITY, now: () => 0 })
+
 /** A storage held in memory. Pins, cursors and stored items are plain maps, so a test reads them back. */
 function memoryStorage(initialPins: Record<string, FollowedPin & { contract: string }> = {}) {
   const pins = new Map<string, FollowedPin & FollowedContract>(
@@ -174,7 +177,7 @@ describe('prewarmFollowedContracts', () => {
   it('prewarms nothing for a contract with no pin', async () => {
     const { storage } = memoryStorage()
     const deps = dependencies(storage, chainWith({ total: 3n }))
-    expect(await prewarmFollowedContracts([target], 5, deps)).toBe(0)
+    expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(0)
     expect(deps.answered).toEqual([])
   })
 
@@ -183,7 +186,7 @@ describe('prewarmFollowedContracts', () => {
     const deps = dependencies(storage, chainWith({ total: 3n, tokens: [7n, 8n, 9n], interfaces: ['0x780e9d63'] }), {
       detect: async () => null,
     })
-    expect(await prewarmFollowedContracts([target], 5, deps)).toBe(0)
+    expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(0)
     expect(deps.logs).toEqual([`item follow: ${CHAIN}:${A} follows no item standard, not prewarmed`])
   })
 
@@ -192,7 +195,7 @@ describe('prewarmFollowedContracts', () => {
       [`${CHAIN}:${A}`]: { contract: A, fromConfiguration: true, standard: 'erc1155' },
     })
     const deps = dependencies(storage, chainWith({}))
-    expect(await prewarmFollowedContracts([target], 5, deps)).toBe(0)
+    expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(0)
     expect(deps.logs).toEqual([`item follow: ${CHAIN}:${A} not prewarmed, standard erc1155 is not prewarmed`])
   })
 
@@ -201,7 +204,7 @@ describe('prewarmFollowedContracts', () => {
       [`${CHAIN}:${A}`]: { contract: A, fromConfiguration: true, standard: 'erc721' },
     })
     const deps = dependencies(storage, chainWith({ total: 0n, interfaces: ['0x780e9d63'] }))
-    expect(await prewarmFollowedContracts([target], 5, deps)).toBe(0)
+    expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(0)
     expect(cursors.size).toBe(0)
   })
 
@@ -212,7 +215,7 @@ describe('prewarmFollowedContracts', () => {
     stored.add(`${CHAIN}:${A}:20`)
     expect(pins.size).toBe(1)
     const deps = dependencies(storage, chainWith({ total: 3n, interfaces: ['0x780e9d63'], tokens: [10n, 20n, 30n] }))
-    expect(await prewarmFollowedContracts([target], 2, deps)).toBe(2)
+    expect(await prewarmFollowedContracts([target], limits(2), deps)).toBe(2)
     expect(deps.answered).toEqual([10n, 30n])
     expect(deps.offered).toEqual(['10', '30'])
     expect(cursors.get(`${CHAIN}:${A}`)).toBe(0n)
@@ -225,7 +228,7 @@ describe('prewarmFollowedContracts', () => {
     cursors.set(`${CHAIN}:${A}`, 3n)
     stored.add(`${CHAIN}:${A}:4`)
     const deps = dependencies(storage, chainWith({ total: 5n, uris: [1n] }))
-    expect(await prewarmFollowedContracts([target], 2, deps)).toBe(2)
+    expect(await prewarmFollowedContracts([target], limits(2), deps)).toBe(2)
     expect(deps.answered).toEqual([5n, 1n])
     expect(cursors.get(`${CHAIN}:${A}`)).toBe(1n)
   })
@@ -235,7 +238,7 @@ describe('prewarmFollowedContracts', () => {
       [`${CHAIN}:${A}`]: { contract: A, fromConfiguration: true, standard: 'erc721' },
     })
     const deps = dependencies(storage, chainWith({ total: 3n, interfaces: ['0x780e9d63'], tokens: [] }))
-    expect(await prewarmFollowedContracts([target], 5, deps)).toBe(0)
+    expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(0)
     expect(cursors.get(`${CHAIN}:${A}`)).toBe(0n)
   })
 
@@ -246,7 +249,7 @@ describe('prewarmFollowedContracts', () => {
     const tokens = Array.from({ length: 100 }, (_unused, index) => BigInt(index))
     for (const token of tokens) stored.add(`${CHAIN}:${A}:${token}`)
     const deps = dependencies(storage, chainWith({ total: 100n, interfaces: ['0x780e9d63'], tokens }))
-    expect(await prewarmFollowedContracts([target], 1, deps)).toBe(0)
+    expect(await prewarmFollowedContracts([target], limits(1), deps)).toBe(0)
     expect(cursors.get(`${CHAIN}:${A}`)).toBe(10n)
   })
 
@@ -257,7 +260,7 @@ describe('prewarmFollowedContracts', () => {
     const deps = dependencies(storage, chainWith({ total: 1n, uris: [0n] }), {
       answer: async () => ({ kind: 'not-found', reason: 'no metadata' }),
     })
-    expect(await prewarmFollowedContracts([target], 5, deps)).toBe(1)
+    expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(1)
     expect(deps.offered).toEqual([])
   })
 
@@ -275,8 +278,104 @@ describe('prewarmFollowedContracts', () => {
     })
     const other = { chainId: 2, contract: B }
     const pinned = memoryStorage({ [`2:${B}`]: { contract: B, fromConfiguration: true, standard: 'erc721' } })
-    expect(await prewarmFollowedContracts([other], 5, { ...deps, storage: pinned.storage })).toBe(0)
+    expect(await prewarmFollowedContracts([other], limits(5), { ...deps, storage: pinned.storage })).toBe(0)
     expect(deps.logs).toEqual([`item follow: 2:${B} prewarm failed, progress kept`])
-    expect(await prewarmFollowedContracts([target, { chainId: CHAIN, contract: B }], 1, deps)).toBe(1)
+    expect(await prewarmFollowedContracts([target, { chainId: CHAIN, contract: B }], limits(1), deps)).toBe(1)
+  })
+})
+
+describe('prewarmFollowedContracts limits', () => {
+  const target = { chainId: CHAIN, contract: A }
+  const pinnedA = { [`${CHAIN}:${A}`]: { contract: A, fromConfiguration: true, standard: 'erc721' as const } }
+  const threeTokens = chainWith({ total: 3n, uris: [0n, 1n, 2n] })
+
+  it('keeps the spend of a fetch that throws, so the next contract gets only the rest of the budget', async () => {
+    const { storage } = memoryStorage({
+      ...pinnedA,
+      [`${CHAIN}:${B}`]: { contract: B, fromConfiguration: true, standard: 'erc721' },
+    })
+    let calls = 0
+    const deps = dependencies(storage, threeTokens, {
+      answer: async () => {
+        calls += 1
+        if (calls === 1) throw new Error('chain went away')
+        return image
+      },
+    })
+    const fetched = await prewarmFollowedContracts([target, { chainId: CHAIN, contract: B }], limits(2), deps)
+    expect(fetched).toBe(2)
+    expect(calls).toBe(2)
+    expect(deps.logs).toEqual([`item follow: ${CHAIN}:${A} prewarm failed, progress kept`])
+  })
+
+  it('stops before the next item once the deadline has passed, and keeps the cursor where it stopped', async () => {
+    const { storage, cursors } = memoryStorage(pinnedA)
+    let clock = 0
+    const deps = dependencies(storage, threeTokens, {
+      answer: async () => {
+        clock += 1
+        return image
+      },
+    })
+    const fetched = await prewarmFollowedContracts([target], { budget: 50, deadline: 2, now: () => clock }, deps)
+    expect(fetched).toBe(2)
+    expect(cursors.get(`${CHAIN}:${A}`)).toBe(2n)
+  })
+
+  it('stops a contract after five unavailable answers in a row, and keeps the cursor where it stopped', async () => {
+    const { storage, cursors } = memoryStorage(pinnedA)
+    const tenTokens = chainWith({ total: 10n, uris: [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n] })
+    const deps = dependencies(storage, tenTokens, {
+      answer: async () => ({ kind: 'unavailable' }),
+    })
+    expect(await prewarmFollowedContracts([target], limits(50), deps)).toBe(5)
+    expect(cursors.get(`${CHAIN}:${A}`)).toBe(5n)
+  })
+
+  it('resets the unavailable run on an answer that is not unavailable', async () => {
+    const { storage } = memoryStorage(pinnedA)
+    const tenTokens = chainWith({ total: 10n, uris: [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n] })
+    const answers: ItemImageAnswer[] = [
+      { kind: 'unavailable' },
+      { kind: 'unavailable' },
+      { kind: 'unavailable' },
+      { kind: 'unavailable' },
+      image,
+      { kind: 'unavailable' },
+      { kind: 'unavailable' },
+      { kind: 'unavailable' },
+      { kind: 'unavailable' },
+      { kind: 'unavailable' },
+    ]
+    const deps = dependencies(storage, tenTokens, { answer: async () => answers.shift() ?? image })
+    expect(await prewarmFollowedContracts([target], limits(50), deps)).toBe(10)
+  })
+})
+
+describe('prewarmFollowedContracts failures', () => {
+  const target = { chainId: CHAIN, contract: A }
+  const pinnedA = { [`${CHAIN}:${A}`]: { contract: A, fromConfiguration: true, standard: 'erc721' as const } }
+
+  it('logs a contract whose chain cannot answer, and does not stop the pass', async () => {
+    const { storage } = memoryStorage(pinnedA)
+    const unavailable: ContractReader = async () => ({ ok: false, reason: 'unavailable' })
+    const deps = dependencies(storage, unavailable)
+    expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(0)
+    expect(deps.logs).toEqual([`item follow: ${CHAIN}:${A} prewarm failed, progress kept`])
+  })
+
+  it('logs and skips a contract whose total supply the chain refuses', async () => {
+    const { storage } = memoryStorage(pinnedA)
+    const deps = dependencies(storage, chainWith({ interfaces: ['0x780e9d63'] }))
+    expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(0)
+    expect(deps.answered).toEqual([])
+    expect(deps.logs[0]).toContain('not prewarmed')
+  })
+
+  it('logs and skips a pin with no standard when detection finds none', async () => {
+    const { storage } = memoryStorage({ [`${CHAIN}:${A}`]: { contract: A, fromConfiguration: true, standard: null } })
+    const deps = dependencies(storage, chainWith({ total: 2n, uris: [0n, 1n] }), { detect: async () => null })
+    expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(0)
+    expect(deps.logs).toEqual([`item follow: ${CHAIN}:${A} follows no item standard, not prewarmed`])
   })
 })

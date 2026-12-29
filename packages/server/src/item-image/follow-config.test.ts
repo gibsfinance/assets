@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { parseFollowedContracts } from './follow-config'
+import { describe, expect, it, vi } from 'vitest'
+import { parseFollowedContracts, readFollowedContracts } from './follow-config'
 
 const A = '0x' + 'a'.repeat(40)
 const B = '0x' + 'B'.repeat(40)
@@ -34,5 +34,35 @@ describe('parseFollowedContracts', () => {
     expect(() => parseFollowedContracts(`${A.slice(0, 0)}${entry}`)).toThrow(
       `ITEM_FOLLOWED_CONTRACTS: entry "${entry}" is not <chainId>:<address>`,
     )
+  })
+})
+
+describe('readFollowedContracts', () => {
+  it('returns the parsed contracts and reports nothing for a valid setting', () => {
+    const report = vi.fn()
+    const exit = vi.fn()
+    expect(readFollowedContracts(`1:${A}`, { report, exit })).toEqual([{ chainId: 1, contract: A }])
+    expect(report).not.toHaveBeenCalled()
+    expect(exit).not.toHaveBeenCalled()
+  })
+
+  it('prints one line naming the setting and the entry, then ends with status 1', () => {
+    const report = vi.fn()
+    const exit = vi.fn()
+    expect(readFollowedContracts(`1:${A},oops`, { report, exit })).toEqual([])
+    expect(report).toHaveBeenCalledWith('ITEM_FOLLOWED_CONTRACTS: entry "oops" is not <chainId>:<address>')
+    expect(exit).toHaveBeenCalledWith(1)
+  })
+})
+
+describe('readFollowedContracts defaults', () => {
+  it('writes the message to standard error and ends with status 1 when no options are given', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
+    expect(readFollowedContracts('oops')).toEqual([])
+    expect(error).toHaveBeenCalledWith('ITEM_FOLLOWED_CONTRACTS: entry "oops" is not <chainId>:<address>')
+    expect(exit).toHaveBeenCalledWith(1)
+    error.mockRestore()
+    exit.mockRestore()
   })
 })

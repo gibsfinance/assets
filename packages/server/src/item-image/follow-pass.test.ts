@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { detectPinStandard, readerForChain } from '../billing/pin-chain'
 import { answerItemPicture } from '../server/image/item-handlers'
 import { log } from '../logger'
-import { followConfiguredContractsAfterCollection } from './follow-pass'
+import { prewarmConfiguredContractsAfterCollection, reconcileConfiguredContractsAfterCollection } from './follow-pass'
 import { prewarmFollowedContracts, reconcileFollowedContracts, type FollowDependencies } from './follow'
 
 const { storage, store } = vi.hoisted(() => ({
@@ -10,8 +10,14 @@ const { storage, store } = vi.hoisted(() => ({
   store: { unpinContract: vi.fn(async () => 1), offer: vi.fn(async () => undefined) },
 }))
 
+const CONTRACT = `0x${'a'.repeat(40)}`
+
 vi.mock('../../config', () => ({
-  default: { itemFollowedContracts: [{ chainId: 1, contract: `0x${'a'.repeat(40)}` }], itemFollowPrewarmPerPass: 5 },
+  default: {
+    itemFollowedContracts: [{ chainId: 1, contract: `0x${'a'.repeat(40)}` }],
+    itemFollowPrewarmPerPass: 5,
+    itemFollowPrewarmSeconds: 300,
+  },
 }))
 vi.mock('../billing/pin-chain', () => ({ readerForChain: vi.fn(), detectPinStandard: vi.fn() }))
 vi.mock('../db/drizzle', () => ({ getDrizzle: () => ({}) }))
@@ -31,25 +37,18 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-describe('followConfiguredContractsAfterCollection', () => {
-  it('reconciles the configured contracts, prewarms them, and logs the counts', async () => {
-    await followConfiguredContractsAfterCollection()
-    expect(reconcileFollowedContracts).toHaveBeenCalledWith(
-      [{ chainId: 1, contract: `0x${'a'.repeat(40)}` }],
-      expect.any(Object),
-    )
-    expect(prewarmFollowedContracts).toHaveBeenCalledWith(
-      [{ chainId: 1, contract: `0x${'a'.repeat(40)}` }],
-      5,
-      expect.any(Object),
-    )
-    expect(log).toHaveBeenCalledWith('item follow: %d pin(s) added, %d removed, %d picture(s) fetched', 1, 2, 4)
+describe('reconcileConfiguredContractsAfterCollection', () => {
+  it('reconciles the configured contracts and logs the counts', async () => {
+    await reconcileConfiguredContractsAfterCollection()
+    expect(reconcileFollowedContracts).toHaveBeenCalledWith([{ chainId: 1, contract: CONTRACT }], expect.any(Object))
+    expect(prewarmFollowedContracts).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledWith('item follow: %d pin(s) added, %d removed', 1, 2)
   })
 
   it('wires the chain, detection, unpin, answer and offer to the process', async () => {
-    await followConfiguredContractsAfterCollection()
+    await reconcileConfiguredContractsAfterCollection()
     const dependencies = passedDependencies()
-    const target = { chainId: 1, contract: `0x${'a'.repeat(40)}` }
+    const target = { chainId: 1, contract: CONTRACT }
     await dependencies.readerFor(1)
     expect(readerForChain).toHaveBeenCalledWith(1)
     await dependencies.detect(target)
@@ -62,9 +61,29 @@ describe('followConfiguredContractsAfterCollection', () => {
     expect(dependencies.offer).toBe(store.offer)
   })
 
-  it('logs and returns when the pass cannot run, so the collection pass is not failed', async () => {
+  it('logs and returns when the reconcile cannot run, so the collection pass is not failed', async () => {
     vi.mocked(reconcileFollowedContracts).mockRejectedValueOnce(new Error('database down'))
-    await expect(followConfiguredContractsAfterCollection()).resolves.toBeUndefined()
-    expect(log).toHaveBeenCalledWith('item follow: pass could not run, skipped')
+    await expect(reconcileConfiguredContractsAfterCollection()).resolves.toBeUndefined()
+    expect(log).toHaveBeenCalledWith('item follow: reconcile could not run, skipped')
+  })
+})
+
+describe('prewarmConfiguredContractsAfterCollection', () => {
+  it('prewarms within the per-pass budget and the wall-clock limit, and logs the count', async () => {
+    const before = Date.now()
+    await prewarmConfiguredContractsAfterCollection()
+    const [contracts, limits] = vi.mocked(prewarmFollowedContracts).mock.calls[0]
+    expect(contracts).toEqual([{ chainId: 1, contract: CONTRACT }])
+    expect(limits.budget).toBe(5)
+    expect(limits.deadline).toBeGreaterThanOrEqual(before + 300_000)
+    expect(limits.deadline).toBeLessThanOrEqual(Date.now() + 300_000)
+    expect(limits.now()).toBeLessThanOrEqual(Date.now())
+    expect(log).toHaveBeenCalledWith('item follow: %d picture(s) fetched', 4)
+  })
+
+  it('logs and returns when the prewarm cannot run, so the collection pass is not failed', async () => {
+    vi.mocked(prewarmFollowedContracts).mockRejectedValueOnce(new Error('chain down'))
+    await expect(prewarmConfiguredContractsAfterCollection()).resolves.toBeUndefined()
+    expect(log).toHaveBeenCalledWith('item follow: prewarm could not run, skipped')
   })
 })

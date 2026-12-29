@@ -5,7 +5,7 @@ import { readSwitch } from './src/runtime/read-switch'
 import { readHostnames } from './src/runtime/read-hostnames'
 import { readEtherscanSettings } from './src/collect/etherscan-settings'
 import { readBillingSettings } from './src/billing/settings'
-import { parseFollowedContracts } from './src/item-image/follow-config'
+import { readFollowedContracts } from './src/item-image/follow-config'
 
 const database = {
   url: process.env.DATABASE_URL || 'postgres://gibassets:password@localhost:5876/gibassets',
@@ -172,8 +172,9 @@ const itemHotMaxItems = readLimit(process.env.ITEM_HOT_MAX_ITEMS, 10_000)
 const itemHotMaxBytes = readLimit(process.env.ITEM_HOT_MAX_BYTES, 2 * 1024 * 1024 * 1024)
 const itemPinnedMaxItems = readLimit(process.env.ITEM_PINNED_MAX_ITEMS, 1_000_000)
 // Contracts followed without an account (`item-image/follow.ts`), and the most item pictures prewarmed per pass.
-const itemFollowedContracts = parseFollowedContracts(process.env.ITEM_FOLLOWED_CONTRACTS)
+const itemFollowedContracts = readFollowedContracts(process.env.ITEM_FOLLOWED_CONTRACTS)
 const itemFollowPrewarmPerPass = readLimit(process.env.ITEM_FOLLOW_PREWARM_PER_PASS, 500)
+const itemFollowPrewarmSeconds = readLimit(process.env.ITEM_FOLLOW_PREWARM_SECONDS, 300)
 
 Error.stackTraceLimit = Infinity
 
@@ -201,4 +202,5 @@ export default {
   itemPinnedMaxItems,
   itemFollowedContracts,
   itemFollowPrewarmPerPass,
+  itemFollowPrewarmSeconds,
 }
