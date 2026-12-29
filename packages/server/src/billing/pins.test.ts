@@ -62,6 +62,13 @@ describe('createOwnedPin', () => {
     expect(outcome).toEqual({ outcome: 'already-pinned' })
   })
 
+  it('refuses a contract the configuration already pins, as already pinned', async () => {
+    // A configured pin has no owner, so the store reports it the way it reports a manual pin: pinned, by no account.
+    const { store } = memoryPinStore({ [`${KEY.chainId}:${KEY.contract}`]: null })
+    const outcome = await createOwnedPin({ ...base, store, detectStandard: async () => 'erc721' })
+    expect(outcome).toEqual({ outcome: 'already-pinned' })
+  })
+
   it('refuses when the balance cannot cover one day, before any standard read', async () => {
     const { store } = memoryPinStore()
     let reads = 0

@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getItemImage } from './item-handlers'
+import { answerItemPicture, getItemImage } from './item-handlers'
 
 // A PNG signature followed by filler, so the format is read from the bytes.
 const PNG_BYTES = Buffer.from('89504e470d0a1a0a6e6f', 'hex')
@@ -293,5 +293,22 @@ describe('getItemImage with stored pictures', () => {
     const { res } = await run({ chainId: 'eip155-1', address: OTHER_ADDRESS, tokenNumber: '1' })
     expect(res.statusCode).toBe(404)
     expect(storeMocks.offer).not.toHaveBeenCalled()
+  })
+})
+
+describe('answerItemPicture', () => {
+  it('answers unavailable for a chain that has no reader', async () => {
+    const request = { chainId: 999_999, address: `0x${'a'.repeat(40)}` as `0x${string}`, tokenNumber: 1n }
+    await expect(answerItemPicture(999_999, request)).resolves.toEqual({ kind: 'unavailable' })
+  })
+})
+
+describe('answerItemPicture with a configured chain', () => {
+  it('answers through the chain reader when the chain has one', async () => {
+    mocks.read.mockResolvedValue({ ok: false, reason: 'reverted' })
+    const request = { chainId: 1, address: `0x${'a'.repeat(40)}` as `0x${string}`, tokenNumber: 1n }
+    const answer = await answerItemPicture(1, request)
+    expect(mocks.read).toHaveBeenCalled()
+    expect(answer).not.toEqual({ kind: 'unavailable' })
   })
 })
