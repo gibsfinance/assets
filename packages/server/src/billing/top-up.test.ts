@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { caipNetworkOf, parseTopUpDollars, priceForTopUp } from './top-up'
+import { PAYMENT_NETWORKS } from './settings'
+
+const BASE_ASSET = PAYMENT_NETWORKS.base.asset
 
 describe('parseTopUpDollars', () => {
   it('accepts whole cents from one dollar to the cap', () => {
@@ -20,12 +23,16 @@ describe('parseTopUpDollars', () => {
 
 describe('priceForTopUp', () => {
   it('prices the amount named in the request URL', () => {
-    expect(priceForTopUp('https://gib.show/billing/top-up?amount=5')).toBe('$5.00')
+    expect(priceForTopUp('https://gib.show/billing/top-up?amount=5', BASE_ASSET)).toEqual({
+      asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+      amount: '5000000',
+      extra: { name: 'USD Coin', version: '2' },
+    })
   })
 
   it('throws rather than price an amount the route did not check', () => {
-    expect(() => priceForTopUp('https://gib.show/billing/top-up?amount=0')).toThrow(RangeError)
-    expect(() => priceForTopUp('https://gib.show/billing/top-up')).toThrow(RangeError)
+    expect(() => priceForTopUp('https://gib.show/billing/top-up?amount=0', BASE_ASSET)).toThrow(RangeError)
+    expect(() => priceForTopUp('https://gib.show/billing/top-up', BASE_ASSET)).toThrow(RangeError)
   })
 })
 

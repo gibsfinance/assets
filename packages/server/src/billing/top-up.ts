@@ -10,7 +10,7 @@ import {
   type RoutesConfig,
 } from '@x402/core/server'
 import { ExactEvmScheme } from '@x402/evm/exact/server'
-import type { BillingSettings } from './settings'
+import { PAYMENT_NETWORKS, type BillingSettings, type PaymentAsset } from './settings'
 
 /** The path a top-up is posted to. The x402 route key is this path with the method in front. */
 export const TOP_UP_PATH = '/billing/top-up'
@@ -40,17 +40,34 @@ export const parseTopUpDollars = (text: string | undefined): number | null => {
  */
 export const caipNetworkOf = (chainId: number): `eip155:${number}` => `eip155:${chainId}`
 
+/** An exact-scheme price: the USD Coin contract, the amount in its base units, and the EIP-712 domain. */
+export type TopUpPrice = {
+  asset: string
+  amount: string
+  extra: { name: string; version: string }
+}
+
+/** USD Coin has six decimals, so one cent is 10,000 base units. */
+const BASE_UNITS_PER_CENT = 10_000n
+
 /**
- * The price x402 charges for the top-up named in a request URL. The route checks the amount before it asks
- * for payment, so an unchecked amount here is a bug, and it throws rather than charge a guess.
+ * The price x402 charges for the top-up named in a request URL, in the payment network's USD Coin. The route
+ * checks the amount before it asks for payment, so an unchecked amount here is a bug, and it throws rather than
+ * charge a guess.
  *
  * @param url - The full request URL, with the `amount` query.
- * @returns The price as a dollar string, such as `$5.00`.
+ * @param asset - The USD Coin contract and signing domain of the payment network.
+ * @returns The price, with the amount in base units (5 dollars is "5000000").
  */
-export const priceForTopUp = (url: string): string => {
+export const priceForTopUp = (url: string, asset: PaymentAsset): TopUpPrice => {
   const dollars = parseTopUpDollars(new URL(url).searchParams.get('amount') ?? undefined)
   if (dollars === null) throw new RangeError('amount must be whole cents from 1 to the cap')
-  return `$${dollars.toFixed(2)}`
+  const cents = BigInt(Math.round(dollars * 100))
+  return {
+    asset: asset.address,
+    amount: (cents * BASE_UNITS_PER_CENT).toString(),
+    extra: { name: asset.domainName, version: asset.domainVersion },
+  }
 }
 
 /**
@@ -73,7 +90,7 @@ export const createTopUpServer = (input: {
       accepts: [
         {
           scheme: 'exact',
-          price: ({ adapter }) => priceForTopUp(adapter.getUrl()),
+          price: ({ adapter }) => priceForTopUp(adapter.getUrl(), PAYMENT_NETWORKS[input.settings.network].asset),
           network,
           payTo: input.payTo,
         },

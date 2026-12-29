@@ -10,6 +10,7 @@ const settings: BillingSettings = {
   paymentChainId: 8453,
   payTo: '0x00000000000000000000000000000000000000f1',
   facilitatorUrl: 'https://facilitator.test',
+  facilitatorKey: null,
   dollarsPerCredit: 1,
   slotMonthlyDollars: 10,
   slotItemCap: 10_000,

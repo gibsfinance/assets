@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { verifyMessage, type Hex } from 'viem'
 import { parseSiweMessage, validateSiweMessage } from 'viem/siwe'
 import type { BillingStore } from './store'
+import { PAYMENT_NETWORKS } from './settings'
 
 /** How long a sign-in nonce stays usable. */
 export const SIGN_IN_NONCE_LIFETIME_MS = 5 * 60 * 1000
@@ -17,7 +18,9 @@ export const SESSION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
 export const SESSION_COOKIE_NAME = 'gib_session'
 
 /** Chains a sign-in message may name: Ethereum, Base, Base Sepolia, and PulseChain. A wallet signs the same text on any of them. */
-export const SIGN_IN_CHAIN_IDS: readonly number[] = [1, 8453, 84532, 369]
+export const SIGN_IN_CHAIN_IDS: readonly number[] = [
+  ...new Set([1, 369, ...Object.values(PAYMENT_NETWORKS).map((network) => network.chainId)]),
+]
 
 /** The outcome of checking a signed message. Every refusal looks the same to the caller on purpose. */
 export type SignInOutcome = { ok: true; walletAddress: string } | { ok: false }

@@ -12,7 +12,7 @@ import type {
   FacilitatorClient,
 } from '@x402/core/server'
 import { decodePaymentSignatureHeader } from '@x402/core/http'
-import { HTTPFacilitatorClient } from '@x402/core/server'
+import { createHttpFacilitator } from '../../billing/facilitator'
 import type { BillingSettings } from '../../billing/settings'
 import type { BillingStore } from '../../billing/store'
 import { findSessionWallet, readSessionToken } from '../../billing/sign-in'
@@ -176,7 +176,8 @@ export const createBillingRouter = (options: BillingRouterOptions): Router => {
     })
   })
   const createFacilitator =
-    options.createFacilitator ?? ((url: string) => new HTTPFacilitatorClient({ url }) as FacilitatorClient)
+    options.createFacilitator ??
+    ((url: string) => createHttpFacilitator({ url, bearerKey: options.settings.facilitatorKey }))
   let serverReady: Promise<x402HTTPResourceServer> | undefined
 
   /** The payment server, built and initialised once. A failed start is retried on the next request. */

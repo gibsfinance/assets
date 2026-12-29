@@ -18,6 +18,7 @@ const settings: BillingSettings = {
   paymentChainId: CHAIN_ID,
   payTo: null,
   facilitatorUrl: null,
+  facilitatorKey: null,
   dollarsPerCredit: 1,
   slotMonthlyDollars: 10,
   slotItemCap: 10_000,
