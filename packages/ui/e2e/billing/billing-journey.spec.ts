@@ -21,7 +21,13 @@ const dailyChargeHelper = path.join(here, 'run-daily-charge.ts')
 
 type LedgerRow = { kind: string; amountMicroDollars: number; chain: string; createdAt: string }
 type Ledger = { balanceMicroDollars: number; rows: LedgerRow[] }
-type Pin = { chainId: number; address: string; name: string | null; standard: string | null; dailyCostMicroDollars: number }
+type Pin = {
+  chainId: number
+  address: string
+  name: string | null
+  standard: string | null
+  dailyCostMicroDollars: number
+}
 
 /** Formats micro-dollars the way the page does: en-US, USD. */
 const dollarText = (microDollars: number): string =>
@@ -71,11 +77,16 @@ test('signs in, tops up, pins a contract, and charges each day once', async ({ p
   await expect(page.getByText(dollarText(0), { exact: true }).first()).toBeVisible({ timeout: 15_000 })
   await shot(page, '02-signed-in')
 
-   // 3. Top up $10 through x402. The fake facilitator settles the payment.
-  await page.getByRole('group', { name: 'Preset amounts' }).getByRole('button', { name: `$${TOP_UP_DOLLARS}` }).click()
+  // 3. Top up $10 through x402. The fake facilitator settles the payment.
+  await page
+    .getByRole('group', { name: 'Preset amounts' })
+    .getByRole('button', { name: `$${TOP_UP_DOLLARS}` })
+    .click()
   await page.getByRole('button', { name: 'Top up' }).click()
   await expect(page.getByText('Credit added to your account.')).toBeVisible({ timeout: 120_000 })
-  await expect(page.getByText(dollarText(TOP_UP_DOLLARS * MICRO_DOLLARS_PER_DOLLAR), { exact: true }).first()).toBeVisible({ timeout: 15_000 })
+  await expect(
+    page.getByText(dollarText(TOP_UP_DOLLARS * MICRO_DOLLARS_PER_DOLLAR), { exact: true }).first(),
+  ).toBeVisible({ timeout: 15_000 })
   const afterTopUp = await readLedger(page)
   expect(afterTopUp.balanceMicroDollars).toBe(TOP_UP_DOLLARS * MICRO_DOLLARS_PER_DOLLAR)
   const topUpRow = afterTopUp.rows.find((row) => row.kind === 'top-up')

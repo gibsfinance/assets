@@ -85,7 +85,15 @@ describe('chains (default export)', () => {
     expect(collect).toHaveBeenCalledTimes(1)
   })
   it('resolves base and base sepolia from CLI args, then the env var, then the public endpoint', async () => {
-    collect.mockReturnValue({ rpc1: [], rpc369: [], rpc56: [], rpc11155111: [], rpc943: [], rpc8453: [], rpc84532: ['https://base-sepolia-cli.example'] })
+    collect.mockReturnValue({
+      rpc1: [],
+      rpc369: [],
+      rpc56: [],
+      rpc11155111: [],
+      rpc943: [],
+      rpc8453: [],
+      rpc84532: ['https://base-sepolia-cli.example'],
+    })
     process.env.RPC_8453 = 'https://base-env-a.example,https://base-env-b.example'
     const chains = (await import('./chains')).default()
     expect(chains.base.rpcUrls.default.http).toEqual(['https://base-env-a.example', 'https://base-env-b.example'])

@@ -1,6 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { formatCost } from '../utils/account'
-import { contractAddressProblem, PIN_CHAINS, pinChainName, pinDraftFrom, standardName, type PinDraft } from '../utils/pins'
+import {
+  contractAddressProblem,
+  PIN_CHAINS,
+  pinChainName,
+  pinDraftFrom,
+  standardName,
+  type PinDraft,
+} from '../utils/pins'
 import ChainMenu from './ChainMenu'
 import { PreviewImage } from './PinnedContracts'
 

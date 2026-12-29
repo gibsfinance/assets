@@ -64,19 +64,40 @@ const main = async () => {
   })
 
   spawnSync('docker', ['rm', '-f', PG_CONTAINER], { stdio: 'ignore' })
-  execFileSync('docker', ['run', '-d', '--rm', '--name', PG_CONTAINER, '-e', 'POSTGRES_PASSWORD=test', '-p', `${PG_PORT}:5432`, 'postgres:16'], { stdio: 'ignore' })
+  execFileSync(
+    'docker',
+    [
+      'run',
+      '-d',
+      '--rm',
+      '--name',
+      PG_CONTAINER,
+      '-e',
+      'POSTGRES_PASSWORD=test',
+      '-p',
+      `${PG_PORT}:5432`,
+      'postgres:16',
+    ],
+    { stdio: 'ignore' },
+  )
   const servers = []
   let server
   try {
     await waitForPostgres()
     execFileSync('yarn', ['workspace', 'server', 'run', 'db:migrate-latest'], { cwd: uiRoot, env, stdio: 'inherit' })
     servers.push(await startRpcStub(RPC_PORT), await startFakeFacilitator(FACILITATOR_PORT))
-    server = spawn('node', ['--import', './src/bin/register-hooks.ts', './src/bin/server.ts'], { cwd: serverRoot, env, stdio: 'inherit' })
+    server = spawn('node', ['--import', './src/bin/register-hooks.ts', './src/bin/server.ts'], {
+      cwd: serverRoot,
+      env,
+      stdio: 'inherit',
+    })
     await waitForHttp(`http://localhost:${SERVER_PORT}/billing/status`, 180_000)
     const playwright = ['playwright', 'test', '-c', 'playwright.billing.config.ts']
     // A run that finds no test must fail, not pass as an empty run.
     const listing = spawnSync('yarn', [...playwright, '--list'], { cwd: uiRoot, env, encoding: 'utf8' })
-    const testCount = (listing.stdout ?? '').split('\n').filter((line) => line.includes('billing-journey.spec.ts')).length
+    const testCount = (listing.stdout ?? '')
+      .split('\n')
+      .filter((line) => line.includes('billing-journey.spec.ts')).length
     if (listing.status !== 0 || testCount === 0) throw new Error('no billing journey test was found')
     // Awaited, not spawnSync: the chain stub and the facilitator run in this process and must answer during the run.
     process.exitCode = await new Promise((resolve) => {

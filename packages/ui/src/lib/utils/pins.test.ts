@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { contractAddressProblem, formatDayCount, isLowBalance, pinChainName, transactionExplorerUrl , standardName } from './pins'
+import {
+  contractAddressProblem,
+  formatDayCount,
+  isLowBalance,
+  pinChainName,
+  transactionExplorerUrl,
+  standardName,
+} from './pins'
 
 describe('pinChainName', () => {
   it('names a listed chain and falls back to its identifier', () => {

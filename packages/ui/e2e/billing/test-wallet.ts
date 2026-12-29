@@ -4,7 +4,12 @@ import type { Hex, PrivateKeyAccount } from 'viem'
 /** Base Sepolia, the network `BILLING_NETWORK` names in the journey. */
 const BASE_SEPOLIA_CHAIN_HEX = '0x14a34'
 
-type TypedDataRequest = { domain: Record<string, unknown>; types: Record<string, unknown>; primaryType: string; message: Record<string, unknown> }
+type TypedDataRequest = {
+  domain: Record<string, unknown>
+  types: Record<string, unknown>
+  primaryType: string
+  message: Record<string, unknown>
+}
 
 /**
  * Answers one wallet request with the test account. Signatures are real: the server verifies them.
@@ -29,7 +34,12 @@ const answer = (account: PrivateKeyAccount, method: string, params: unknown[]): 
       const typed = JSON.parse(params[1] as string) as TypedDataRequest
       // viem derives the domain itself, so the EIP712Domain entry must not appear among the types.
       const types = Object.fromEntries(Object.entries(typed.types).filter(([name]) => name !== 'EIP712Domain'))
-      return account.signTypedData({ domain: typed.domain, types, primaryType: typed.primaryType, message: typed.message } as never)
+      return account.signTypedData({
+        domain: typed.domain,
+        types,
+        primaryType: typed.primaryType,
+        message: typed.message,
+      } as never)
     }
     default:
       throw new Error(`the test wallet does not answer ${method}`)
@@ -43,15 +53,16 @@ const answer = (account: PrivateKeyAccount, method: string, params: unknown[]): 
  * @param account The account the wallet signs with.
  */
 export const installTestWallet = async (page: Page, account: PrivateKeyAccount): Promise<void> => {
-  await page.exposeFunction('gibTestWalletRequest', (method: string, params: unknown[]) => answer(account, method, params))
- await page.addInitScript(() => {
+  await page.exposeFunction('gibTestWalletRequest', (method: string, params: unknown[]) =>
+    answer(account, method, params),
+  )
+  await page.addInitScript(() => {
     const wallet = {
       isGibTestWallet: true,
       request: ({ method, params }: { method: string; params?: unknown[] }) =>
-        (window as unknown as { gibTestWalletRequest: (m: string, p: unknown[]) => Promise<unknown> }).gibTestWalletRequest(
-          method,
-          params ?? [],
-        ),
+        (
+          window as unknown as { gibTestWalletRequest: (m: string, p: unknown[]) => Promise<unknown> }
+        ).gibTestWalletRequest(method, params ?? []),
       on: () => undefined,
       removeListener: () => undefined,
     }

@@ -45,3 +45,4 @@ packages/server/src/harvested/etherscan/
 
 # Visual companion mockups (brainstorming sessions), local only.
 .superpowers/
+packages/ui/e2e/billing/test-results/
