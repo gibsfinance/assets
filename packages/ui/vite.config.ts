@@ -109,6 +109,8 @@ export default defineConfig(({ isSsrBuild }) => ({
           '/networks': { target: 'http://localhost:3456', changeOrigin: true },
           '/stats': { target: 'http://localhost:3456', changeOrigin: true },
           '/sprite': { target: 'http://localhost:3456', changeOrigin: true },
+          '/account': { target: 'http://localhost:3456', changeOrigin: true },
+          '/billing': { target: 'http://localhost:3456', changeOrigin: true },
         },
   },
   preview: {

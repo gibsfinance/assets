@@ -17,6 +17,7 @@
     "test:all": "yarn run test && yarn run test:browser",
     "test:e2e": "playwright test",
     "test:journeys": "playwright test user-journeys",
+    "test:billing-journey": "node e2e/billing/run-billing-journey.mjs",
     "test:e2e:update": "playwright test --update-snapshots",
     "storybook": "storybook dev --port 6006",
     "build:storybook": "storybook build --output-dir storybook-static --disable-telemetry"
