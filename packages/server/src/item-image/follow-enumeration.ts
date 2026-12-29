@@ -27,11 +27,15 @@ export interface EnumerationProbes {
 /**
  * Chooses the enumeration of a contract.
  *
- * @param standard The contract's detected standard.
+ * @param standard The contract's detected standard, or null when it follows none (then nothing is prewarmed).
  * @param probes The contract questions.
  * @returns How to list its tokens, or `none` with the reason prewarming is skipped.
  */
-export async function chooseEnumeration(standard: ItemStandard, probes: EnumerationProbes): Promise<Enumeration> {
+export async function chooseEnumeration(
+  standard: ItemStandard | null,
+  probes: EnumerationProbes,
+): Promise<Enumeration> {
+  if (standard === null) return { kind: 'none', reason: 'follows no item standard' }
   if (standard !== 'erc721') return { kind: 'none', reason: `standard ${standard} is not prewarmed` }
   const total = await probes.totalSupply()
   if (total === undefined) return { kind: 'none', reason: 'totalSupply() does not answer' }

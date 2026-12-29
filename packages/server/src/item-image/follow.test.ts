@@ -187,7 +187,7 @@ describe('prewarmFollowedContracts', () => {
       detect: async () => null,
     })
     expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(0)
-    expect(deps.logs).toEqual([`item follow: ${CHAIN}:${A} follows no item standard, not prewarmed`])
+    expect(deps.logs).toEqual([`item follow: ${CHAIN}:${A} not prewarmed, follows no item standard`])
   })
 
   it('logs and skips a contract whose standard is not prewarmed', async () => {
@@ -376,6 +376,6 @@ describe('prewarmFollowedContracts failures', () => {
     const { storage } = memoryStorage({ [`${CHAIN}:${A}`]: { contract: A, fromConfiguration: true, standard: null } })
     const deps = dependencies(storage, chainWith({ total: 2n, uris: [0n, 1n] }), { detect: async () => null })
     expect(await prewarmFollowedContracts([target], limits(5), deps)).toBe(0)
-    expect(deps.logs).toEqual([`item follow: ${CHAIN}:${A} follows no item standard, not prewarmed`])
+    expect(deps.logs).toEqual([`item follow: ${CHAIN}:${A} not prewarmed, follows no item standard`])
   })
 })

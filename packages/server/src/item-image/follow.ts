@@ -204,11 +204,7 @@ async function prewarmContract(
   const { storage, log } = dependencies
   const pin = await storage.pinFor(target)
   if (pin === undefined) return
-  const standard = pin.standard !== null ? pin.standard : await dependencies.detect(target)
-  if (standard === null) {
-    skipWithoutStandard(target, log)
-    return
-  }
+  const standard = pin.standard ?? (await dependencies.detect(target))
   const read = await dependencies.readerFor(target.chainId)
   const address = target.contract as `0x${string}`
   const enumeration = await chooseEnumeration(standard, probesFor(read, address))
@@ -263,14 +259,4 @@ async function tokenAt(
   if (enumeration.kind === 'range') return enumeration.first + index
   const value = await readValue(read, { address, abi: TOKEN_BY_INDEX_ABI, functionName: 'tokenByIndex', args: [index] })
   return typeof value === 'bigint' ? value : undefined
-}
-
-/**
- * Logs that a contract follows no item standard, so it is not prewarmed.
- *
- * @param target The contract.
- * @param log The logger.
- */
-function skipWithoutStandard(target: FollowedContract, log: FollowDependencies['log']): void {
-  log('item follow: %d:%s follows no item standard, not prewarmed', target.chainId, target.contract)
 }
