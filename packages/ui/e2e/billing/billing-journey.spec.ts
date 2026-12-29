@@ -8,13 +8,13 @@ import { installTestWallet } from './test-wallet'
 
 /** The served server on this machine, started by run-billing-journey.mjs. */
 const API = 'http://localhost:3456'
-/** Where the screenshots of each step go, outside the repository. */
-const SHOTS = '/Users/michaelmclaughlin/.claude/jobs/78d071d2/tmp/e2e-shots'
 /** A contract the chain stub answers as an ERC-721 named "Test Collection". */
 const CONTRACT = '0x2222222222222222222222222222222222222222'
 const TOP_UP_DOLLARS = 10
 const MICRO_DOLLARS_PER_DOLLAR = 1_000_000
 const here = path.dirname(fileURLToPath(import.meta.url))
+/** Where the screenshots of each step go. Git-ignored; CI uploads them when the journey fails. */
+const SHOTS = process.env.BILLING_SHOTS_DIR ?? path.join(here, 'test-results', 'screenshots')
 const serverRoot = path.resolve(here, '../../../server')
 const serverHooks = path.join(serverRoot, 'src/bin/register-hooks.ts')
 const dailyChargeHelper = path.join(here, 'run-daily-charge.ts')

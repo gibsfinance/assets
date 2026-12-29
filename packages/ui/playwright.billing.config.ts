@@ -10,12 +10,20 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  reporter: 'list',
+  // CI keeps an HTML report for the artifact; locally the list is enough.
+  reporter: process.env.CI
+    ? [['list'], ['html', { open: 'never', outputFolder: './e2e/billing/playwright-report' }]]
+    : 'list',
   use: { baseURL: `http://localhost:${E2E_PORT}`, colorScheme: 'light' },
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
+      // CI names the runner's own Chrome, because browser downloads stall there (see playwright.config.ts).
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1440, height: 900 },
+        channel: process.env.PLAYWRIGHT_CHROME_CHANNEL,
+      },
     },
   ],
   webServer: {

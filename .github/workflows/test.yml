@@ -177,6 +177,33 @@ jobs:
       # A visitor's main tasks, driven through this branch's interface against the staging API.
       - run: yarn workspace ui run test:journeys
 
+  billing-journey:
+    runs-on: ubuntu-latest
+    # Runs its own stack on the runner (Postgres 16 in Docker, the server, a chain stub, a fake facilitator and the
+    # interface dev server). It never reaches staging or a chain, and Chrome comes from the runner, as in browser-test.
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_CHROME_CHANNEL: chrome
+    steps:
+      - uses: actions/checkout@v5
+      - run: corepack enable
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26.15.1
+          cache: 'yarn'
+      - run: yarn install --immutable
+      - run: yarn workspace ui run test:billing-journey
+      - name: Upload screenshots and Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: billing-journey-failure
+          path: |
+            packages/ui/e2e/billing/test-results/
+            packages/ui/e2e/billing/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 14
+
   integration-test:
     runs-on: ubuntu-latest
     steps:

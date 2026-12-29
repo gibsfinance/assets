@@ -16,10 +16,11 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const uiRoot = path.resolve(here, '../..')
 const serverRoot = path.resolve(uiRoot, '../server')
 const PG_CONTAINER = 'gib-e2e-pg'
-const PG_PORT = 54335
+// BILLING_PG_PORT and BILLING_RPC_PORT move the two ports when a machine already uses them (CI does not need to).
+const PG_PORT = Number(process.env.BILLING_PG_PORT) || 54335
 const SERVER_PORT = 3456
 const FACILITATOR_PORT = 4402
-const RPC_PORT = 8545
+const RPC_PORT = Number(process.env.BILLING_RPC_PORT) || 8545
 const UI_PORT = 5299
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -54,7 +55,9 @@ const main = async () => {
   delete env.BASE_URL
   const payTo = privateKeyToAccount(generatePrivateKey()).address
   Object.assign(env, {
-    DATABASE_URL: `postgres://postgres:test@localhost:${PG_PORT}/postgres`,
+    // 127.0.0.1, not localhost: the pg driver takes the first address, and a Docker port map on a Linux runner
+    // without IPv6 listens on IPv4 only.
+    DATABASE_URL: `postgres://postgres:test@127.0.0.1:${PG_PORT}/postgres`,
     ROOT_URI: `http://localhost:${UI_PORT}`,
     BILLING_PAY_TO: payTo,
     BILLING_NETWORK: 'base-sepolia',

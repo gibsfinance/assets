@@ -670,9 +670,13 @@ Components import from these — do not re-inline logic that's been extracted.
 
 ## CI
 
-Workflow: `.github/workflows/test.yml` — 9 job definitions (lint, typecheck, build, docs, unit-test,
-vitest, coverage, browser-test, integration-test). `vitest` and `coverage` are matrices over the
-six workspaces and `typecheck` is a matrix over two configurations, so a run reports 20 jobs.
+Workflow: `.github/workflows/test.yml` — 10 job definitions (lint, typecheck, build, docs, unit-test,
+vitest, coverage, browser-test, billing-journey, integration-test). `vitest` and `coverage` are matrices over the
+six workspaces and `typecheck` is a matrix over two configurations, so a run reports 21 jobs.
+`billing-journey` runs `yarn workspace ui run test:billing-journey` on the runner: Postgres 16 in a Docker container
+on 127.0.0.1:54335, the server, a chain stub and a fake facilitator, with the interface dev server started by
+Playwright. It is independent of staging. When it fails, the job uploads `billing-journey-failure` (screenshots and
+the Playwright HTML report, kept 14 days).
 `coverage` fails independently of `vitest`: every test can pass while a threshold breach turns
 the run red.
 
