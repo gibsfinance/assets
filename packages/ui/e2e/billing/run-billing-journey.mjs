@@ -59,6 +59,7 @@ const main = async () => {
     BILLING_NETWORK: 'base-sepolia',
     BILLING_FACILITATOR_URL: `http://localhost:${FACILITATOR_PORT}`,
     RPC_1: `http://localhost:${RPC_PORT}`,
+    RPC_84532: `http://localhost:${RPC_PORT}`,
     E2E_PORT: String(UI_PORT),
   })
 
