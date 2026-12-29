@@ -134,9 +134,11 @@ describe('drizzleInvalidationStorage', () => {
 
   it('lists the stored contracts grouped by chain and contract', async () => {
     harness.queueResult([{ chainId: 1, contract: CONTRACT }])
+    harness.queueResult([{ chainId: 369, contract: CONTRACT }])
     const { store } = itemStore()
     expect(await drizzleInvalidationStorage(harness.db as never, store).storedContracts()).toEqual([
       { chainId: 1, contract: CONTRACT },
+      { chainId: 369, contract: CONTRACT },
     ])
     expect(harness.queries.map((query) => query.steps.map((step) => step.method))[0]).toContain('groupBy')
   })
@@ -218,5 +220,14 @@ describe('invalidateStoredItemsAfterCollection', () => {
       },
     }
     await expect(invalidateStoredItemsAfterCollection()).resolves.toBeUndefined()
+  })
+})
+
+describe('sourceForChains', () => {
+  it('gives a source for a configured chain and nothing for one that is not configured', async () => {
+    const { sourceForChains } = await import('./invalidation-pass')
+    const chain = { id: 1, rpcUrls: { default: { http: ['http://127.0.0.1:9'] } } } as never
+    expect(sourceForChains([chain])(1)).toBeDefined()
+    expect(sourceForChains([chain])(2)).toBeUndefined()
   })
 })

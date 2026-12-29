@@ -135,6 +135,9 @@ falls back to the default.
 | `SOLANA_RPC_INTERVAL_MS` | `250` | `solana-metadata`: gap between JSON-RPC requests, in milliseconds |
 | `RPC_8453` | `https://mainnet.base.org` | Base (chain 8453) read endpoints, comma-separated, tried in order. Used by pin checks and the billing reads |
 | `RPC_84532` | `https://sepolia.base.org` | Base Sepolia (chain 84532) read endpoints, comma-separated, tried in order. Used by pin checks and the billing reads on the test network |
+| `ITEM_FOLLOWED_CONTRACTS` | none | Contracts pinned and kept current without an account: `<chainId>:<address>`, comma-separated. A bad entry stops start-up with one line (`item-image/follow-config.ts`) |
+| `ITEM_FOLLOW_PREWARM_PER_PASS` | 500 | `item-image`: most item pictures fetched per collection pass by the follow prewarm |
+| `ITEM_FOLLOW_PREWARM_SECONDS` | 300 | `item-image`: wall-clock limit of the prewarm step per collection pass, checked before each picture |
 | `BILLING_PAY_TO` | unset (billing off) | billing: EVM address that receives top-ups; setting it turns billing on (`billing/settings.ts`) |
 | `BILLING_NETWORK` | `base-sepolia` | billing: `base-sepolia` (test network) or `base`; any other value stops start-up |
 | `BILLING_FACILITATOR_URL` | `https://x402.org/facilitator` on `base-sepolia`, none on `base` | billing: x402 facilitator; required on `base` when billing is on |
@@ -805,3 +808,4 @@ guide: `packages/docs/src/content/docs/api-reference/account-and-billing.md`.
 - Invalidation: `invalidation-pass.ts`, run by `bin/collect.ts` after collection, reads ERC-4906 and ERC-1155 `URI` logs for stored contracts from `item_event_progress` (migration 0033). It never fails the pass. Event decoding is pure in `invalidation-events.ts`.
 - ERC-404 is detected only when `decimals()` and token 1 (`ownerOf` or `tokenURI`) both answer; `decimals()` alone also matches an ERC-20.
 - Animated rasters: sharp counts all frames against its limit, so animated GIF and WebP read their frame size first and then decode under `MAX_ANIMATED_INPUT_PIXELS` (32 million), while each frame keeps `MAX_INPUT_PIXELS`.
+- Followed contracts (`ITEM_FOLLOWED_CONTRACTS`, `follow-config.ts`, `follow.ts`, `follow-pass.ts`): reconcile runs after invalidation in `bin/collect.ts` and pins each configured contract with `from_configuration` set (migration 0037). It removes only those configuration pins that are no longer listed, and it never touches an account or manual pin. Prewarm runs last, after publishing: it walks each contract's token list from a cursor in `item_follow_progress`, within `ITEM_FOLLOW_PREWARM_PER_PASS` pictures and `ITEM_FOLLOW_PREWARM_SECONDS`, and stops a contract after five `unavailable` answers in a row. The list wins: a manual unpin of a configured contract is re-added next pass. Operator view: `start:item-store list` shows the source of each pin.

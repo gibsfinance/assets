@@ -62,7 +62,7 @@ export const detectContractStandard = (read: ContractReader, address: `0x${strin
  * @returns The reader.
  * @throws ChainUnavailable when the chain is not configured.
  */
-const readerForChain = async (chainId: number): Promise<ContractReader> => {
+export const readerForChain = async (chainId: number): Promise<ContractReader> => {
   const known = readers.get(chainId)
   if (known !== undefined) return known
   const chain = await findChain(chainId)

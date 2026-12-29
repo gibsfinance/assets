@@ -80,3 +80,26 @@ These settings bound the stored pictures of NFT items (see [Item pictures](/api-
 | `ITEM_PINNED_MAX_ITEMS` | 1000000 | Most pinned pictures kept; past it a new pinned picture is served without being stored |
 
 A picture is 8 MB at most, so the item count alone does not bound the disk. Pinned pictures do not count against `ITEM_HOT_MAX_BYTES`.
+
+### Followed contracts
+
+`ITEM_FOLLOWED_CONTRACTS` names contracts this instance pins and keeps current, with no account and no command. Each entry is `<chainId>:<address>`, and entries are separated by commas. The `eip155-` prefix on the chain is also accepted. An entry that does not match stops start-up with one line that names the setting and the entry.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ITEM_FOLLOWED_CONTRACTS` | none | Contracts to pin and keep current, for example `1:0xBd3531dA5CF5857e7CfAA92426877b022e612cf8` |
+| `ITEM_FOLLOW_PREWARM_PER_PASS` | 500 | Most pictures fetched per collection pass |
+| `ITEM_FOLLOW_PREWARM_SECONDS` | 300 | Wall-clock limit of the prewarm step per collection pass, checked before each picture |
+
+```
+ITEM_FOLLOWED_CONTRACTS=1:0xBd3531dA5CF5857e7CfAA92426877b022e612cf8
+ITEM_FOLLOW_PREWARM_PER_PASS=500
+ITEM_FOLLOW_PREWARM_SECONDS=300
+```
+
+Each collection pass does two things, in this order:
+
+- Reconcile runs after the invalidation pass. It pins each new contract with the item standard its chain reports, and it removes the pin of a contract you took off the list. It never touches a pin an account or a manual pin made.
+- Prewarm runs last, after publishing. It stores up to `ITEM_FOLLOW_PREWARM_PER_PASS` pictures that are not stored yet, and it resumes where the last pass stopped. A contract stops after five unavailable answers in a row, and the whole step stops at `ITEM_FOLLOW_PREWARM_SECONDS`.
+
+The list wins over manual changes. A manual unpin of a configured contract is added back on the next pass. To stop following a contract, remove it from `ITEM_FOLLOWED_CONTRACTS`. If an account pins a contract that the list already pins, the account gets 409 already pinned, as it does for any pinned contract.
