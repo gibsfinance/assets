@@ -23,12 +23,13 @@ With `BILLING_PAY_TO` unset, the `/account` routes still sign people in, and `/b
 
 | Variable | Default | Effect |
 |---|---|---|
-| `BILLING_NETWORK` | `base-sepolia` | `base-sepolia` (a test network, no real money) or `base` (real money). Any other value stops the server. |
-| `BILLING_FACILITATOR_URL` | `https://x402.org/facilitator` on `base-sepolia`; none on `base` | Facilitator that verifies and settles payments. Required on `base` when billing is on. |
-| `BILLING_RPC_URL` | none | Chain address the `start:billing apply` command reads from. Needed only by that command. |
+| `BILLING_NETWORK` | `base-sepolia` | The network a top-up is paid on, by name or CAIP-2 id: `base-sepolia` (`eip155:84532`, a test network, no real money), `base` (8453), `ethereum` (1), `polygon` (137), `arbitrum` (42161), `world-sepolia` (4801), `world` (480) and `monad` (143). Each pays in USD Coin with EIP-3009. PulseChain (369 and 943) and BNB Chain (56) are refused for now: they need Permit2 and a strict token list. Any other value stops the server. |
+| `BILLING_FACILITATOR_URL` | `https://x402.org/facilitator` on `base-sepolia`; none elsewhere | Facilitator that verifies and settles payments. Required on every other network when billing is on. Examples, not defaults: `https://facilitator-testnet.valve.city` (valve's sandbox) and `https://facilitator.valve.city` (valve's production). The first top-up request reads the facilitator's `/supported` route. |
+| `BILLING_FACILITATOR_KEY` | none (secret) | Bearer value sent as `Authorization: Bearer` on every `/supported`, `/verify` and `/settle` call. Environment only, never logged. Valve issues one key per site; valve's facilitator runs in shadow mode now and will enforce the key later. |
+| `BILLING_RPC_URL` | none | Chain address the `start:billing apply` command reads from. It must be a node for the `BILLING_NETWORK` chain. Needed only by that command. |
 | `ROOT_URI` | `http://localhost:3456` | Public address. Its host name is the domain a sign-in message must name. |
 
-The sign-in routes accept wallets on Ethereum (1), Base (8453), Base Sepolia (84532) and PulseChain (369). A top-up is paid on the chain that `BILLING_NETWORK` names.
+The sign-in routes accept wallets on Ethereum (1), Base (8453), Base Sepolia (84532), PulseChain (369), Polygon (137), Arbitrum (42161), World (480), World Sepolia (4801) and Monad (143). Every network a top-up can be paid on is in that list. A top-up is paid on the chain that `BILLING_NETWORK` names.
 
 ## Prices and limits (placeholders)
 

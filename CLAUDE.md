@@ -139,8 +139,9 @@ falls back to the default.
 | `ITEM_FOLLOW_PREWARM_PER_PASS` | 500 | `item-image`: most item pictures fetched per collection pass by the follow prewarm |
 | `ITEM_FOLLOW_PREWARM_SECONDS` | 300 | `item-image`: wall-clock limit of the prewarm step per collection pass, checked before each picture |
 | `BILLING_PAY_TO` | unset (billing off) | billing: EVM address that receives top-ups; setting it turns billing on (`billing/settings.ts`) |
-| `BILLING_NETWORK` | `base-sepolia` | billing: `base-sepolia` (test network) or `base`; any other value stops start-up |
-| `BILLING_FACILITATOR_URL` | `https://x402.org/facilitator` on `base-sepolia`, none on `base` | billing: x402 facilitator; required on `base` when billing is on |
+| `BILLING_NETWORK` | `base-sepolia` | billing: `base-sepolia`, `base`, `ethereum`, `polygon`, `arbitrum`, `world-sepolia`, `world` or `monad` (name or CAIP-2 id; USD Coin, EIP-3009); PulseChain and BNB Chain refused for now; any other value stops start-up |
+| `BILLING_FACILITATOR_URL` | `https://x402.org/facilitator` on `base-sepolia`, none elsewhere | billing: x402 facilitator; required on every other network when billing is on (examples: `https://facilitator-testnet.valve.city`, `https://facilitator.valve.city`) |
+| `BILLING_FACILITATOR_KEY` | none (secret) | billing: bearer value sent to the facilitator on `/supported`, `/verify` and `/settle`; environment only, never logged |
 | `BILLING_RPC_URL` | none | billing: chain address for `start:billing apply`, which reads whether an authorisation was used |
 | `BILLING_DOLLARS_PER_CREDIT`, `BILLING_SLOT_MONTHLY_DOLLARS`, `BILLING_SLOT_ITEM_CAP`, `BILLING_SLOT_BYTE_CAP` | `1`, `10`, `10000`, `1073741824` | billing: PLACEHOLDER prices and caps until the owner sets them; nothing charges from them yet |
 
