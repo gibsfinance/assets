@@ -1,13 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { formatCost } from '../utils/account'
-import {
-  contractAddressProblem,
-  PIN_CHAINS,
-  pinChainName,
-  pinDraftFrom,
-  standardName,
-  type PinDraft,
-} from '../utils/pins'
+import { contractAddressProblem, PIN_CHAINS, pinDraftFrom, standardName, type PinDraft } from '../utils/pins'
 import ChainMenu from './ChainMenu'
 import { PreviewImage } from './PinnedContracts'
 
@@ -23,8 +16,6 @@ export type PinPreviewState =
 /** The add form's state: the preview of the typed contract, the pin in progress, and any refusal. */
 export type AddContractFormProps = {
   preview: PinPreviewState
-  /** The payment network's name. Shown so a person sees that the pin chain and the payment chain are separate. */
-  paymentNetworkName?: string
   pending: boolean
   error: string | null
   onDraftChange: (draft: PinDraft | null) => void
@@ -59,8 +50,7 @@ const pinButtonLabel = (preview: PinPreviewState): string =>
  * @param props.preview - The preview state.
  */
 function PreviewLine({ preview }: { preview: PinPreviewState }) {
-  if (preview.status === 'idle')
-    return <span className="text-content-muted">Enter a contract address to check it.</span>
+  if (preview.status === 'idle') return null
   if (preview.status === 'loading') return <span className="text-content-subtle">Checking the contract…</span>
   if (preview.status === 'error')
     return <span className="text-danger-strong">The contract could not be checked. Try again in a moment.</span>
@@ -105,14 +95,7 @@ function PreviewPanel({ preview, draft }: { preview: PinPreviewState; draft: Pin
  *
  * @param props - The preview, the pin's state, and the handlers.
  */
-export default function AddContractForm({
-  preview,
-  pending,
-  error,
-  onDraftChange,
-  onSubmit,
-  paymentNetworkName,
-}: AddContractFormProps) {
+export default function AddContractForm({ preview, pending, error, onDraftChange, onSubmit }: AddContractFormProps) {
   const [chainId, setChainId] = useState(DEFAULT_CHAIN_ID)
   const [address, setAddress] = useState('')
   const problem = contractAddressProblem(address)
@@ -136,11 +119,6 @@ export default function AddContractForm({
               onDraftChange(pinDraftFrom(nextChainId, address))
             }}
           />
-          {paymentNetworkName !== undefined && (
-            <p className="max-w-xs text-sm text-content-muted">
-              The chain is where the contract lives. Payments settle on {paymentNetworkName}, a separate choice.
-            </p>
-          )}
         </div>
         <div className="flex flex-col gap-2">
           <label htmlFor="pin-address" className="text-sm text-content-muted">
@@ -157,15 +135,14 @@ export default function AddContractForm({
             autoComplete="off"
             placeholder="0x…"
             aria-invalid={problem !== null}
-            aria-describedby="pin-address-help"
+            aria-describedby={problem === null ? undefined : 'pin-address-help'}
             className="w-full rounded-md border border-border-input bg-surface-inset px-3 py-2 font-mono text-content-strong placeholder:text-content-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent aria-invalid:border-danger"
           />
-          <p
-            id="pin-address-help"
-            role={problem === null ? undefined : 'alert'}
-            className={problem === null ? 'text-sm text-content-muted' : 'text-sm text-danger-strong'}>
-            {problem ?? `Pinning on ${pinChainName(chainId)}. The address is checked as you type.`}
-          </p>
+          {problem !== null && (
+            <p id="pin-address-help" role="alert" className="text-sm text-danger-strong">
+              {problem}
+            </p>
+          )}
         </div>
       </div>
       <div role="status" aria-live="polite">

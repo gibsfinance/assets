@@ -18,9 +18,10 @@ const trigger = () => document.querySelector('[aria-haspopup="menu"]') as HTMLEl
 afterEach(cleanup)
 
 describe('AddContractForm', () => {
-  it('asks for an address before it can check one', () => {
-    render(<AddContractForm {...props()} />)
-    expect(screen.getByText('Enter a contract address to check it.')).toBeTruthy()
+  it('shows no help text before an address is typed, and keeps the button off', () => {
+    const { container } = render(<AddContractForm {...props()} />)
+    expect(container.querySelector('#pin-address-help')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByRole('button', { name: 'Pin contract' })).toHaveProperty('disabled', true)
   })
   it('reports a complete address as a draft and an incomplete one as no draft', () => {

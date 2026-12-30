@@ -113,7 +113,7 @@ describe('App routes', () => {
 
   it('serves the account page, also lazily loaded, at /account', TEST_OPTIONS, async () => {
     visit('#/account')
-    expect(await screen.findByRole('heading', { level: 1, name: /Keep every item image/ }, WAIT)).toBeTruthy()
+    expect(await screen.findByRole('heading', { level: 1, name: /Every item, instantly/ }, WAIT)).toBeTruthy()
   })
 
   it('still honours the retired /wizard address by sending it to the studio', TEST_OPTIONS, async () => {

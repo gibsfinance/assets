@@ -33,7 +33,7 @@ describe('LedgerTable', () => {
 
   it('says so when there are no rows', () => {
     render(<LedgerTable status="ready" rows={[]} />)
-    expect(screen.getByText('No credit has been added or spent yet.')).toBeTruthy()
+    expect(screen.getByText('Nothing yet.')).toBeTruthy()
   })
 
   it('shows each row with its label, its amount and a block explorer link, and no link when there is no transaction', () => {

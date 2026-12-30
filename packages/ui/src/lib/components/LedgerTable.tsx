@@ -72,7 +72,7 @@ export default function LedgerTable(props: LedgerTableProps) {
         The ledger could not be loaded.
       </p>
     )
-  if (props.rows.length === 0) return <p className="text-content-subtle">No credit has been added or spent yet.</p>
+  if (props.rows.length === 0) return <p className="text-content-subtle">Nothing yet.</p>
   return (
     <ul className="flex flex-col">
       {props.rows.map((row, index) => (

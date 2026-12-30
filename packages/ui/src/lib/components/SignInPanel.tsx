@@ -175,12 +175,9 @@ export default function SignInPanel({ pending, error, onSignIn }: SignInPanelPro
       <div className="flex flex-col gap-8">
         <div className="flex flex-col gap-4">
           <h1 className="font-heading text-4xl font-semibold tracking-tight text-content-strong md:text-5xl">
-            Keep every item image of your non-fungible token contracts loading at once.
+            Every item, instantly.
           </h1>
-          <p className="max-w-xl text-lg text-content-body">
-            gib.show stores the item images of the non-fungible token contracts you pin and serves them at the same
-            addresses to everyone. Pinning spends prepaid credit, and nothing else is charged.
-          </p>
+          <p className="max-w-xl text-lg text-content-body">Pin a collection. Its images load at once, for everyone.</p>
         </div>
         <div className="flex flex-col gap-3">
           <button

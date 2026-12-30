@@ -292,7 +292,7 @@ export default function Account() {
             {addShown && (
               <div className="flex flex-col gap-5">
                 <h3 className="font-heading text-lg font-semibold text-content-strong">Pin a contract</h3>
-                <AddContractForm {...addView} paymentNetworkName={paymentNetworkName} />
+                <AddContractForm {...addView} />
               </div>
             )}
           </section>

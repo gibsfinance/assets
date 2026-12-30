@@ -53,7 +53,7 @@ describe('SignInPanel', () => {
     render(<SignInPanel pending={false} error={null} onSignIn={onSignIn} />)
     expect(screen.getByRole('heading', { level: 1 })).toHaveProperty(
       'textContent',
-      expect.stringContaining('Keep every item image'),
+      expect.stringContaining('Every item, instantly.'),
     )
     fireEvent.click(screen.getByRole('button', { name: 'Connect wallet and sign in' }))
     expect(onSignIn).toHaveBeenCalledTimes(1)
