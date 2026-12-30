@@ -40,22 +40,41 @@ export interface ConcurrencyGate {
  * @param options.limit Tasks that may run at once.
  * @param options.maxQueue Tasks that may wait. Defaults to `GATE_QUEUE_PER_SLOT` for each slot.
  * @param options.maxPerKey Places (running plus waiting) one key may hold. Unlimited when absent.
+ * @param options.maxActivePerKey Tasks one key may run at once. Its other tasks wait, and the line hands a free
+ *   slot to the first waiting task whose key is under this limit, so one caller's burst cannot hold every slot.
+ *   Unlimited when absent.
  */
 export function createConcurrencyGate({
   limit = DEFAULT_GATE_LIMIT,
   maxQueue = limit * GATE_QUEUE_PER_SLOT,
   maxPerKey = Infinity,
-}: { limit?: number; maxQueue?: number; maxPerKey?: number } = {}): ConcurrencyGate {
+  maxActivePerKey = Infinity,
+}: { limit?: number; maxQueue?: number; maxPerKey?: number; maxActivePerKey?: number } = {}): ConcurrencyGate {
   let active = 0
   const placesByKey = new Map<string, number>()
-  const line: (() => void)[] = []
+  const activeByKey = new Map<string, number>()
+  const line: { key?: string; start: () => void }[] = []
 
-  // A finished task hands its slot straight to the next in line, so `active` does not drop and
-  // rise again and a newcomer cannot slip in ahead of the line.
-  const release = (): void => {
-    const next = line.shift()
-    if (next) next()
-    else active -= 1
+  const mayRun = (key?: string): boolean => key === undefined || (activeByKey.get(key) ?? 0) < maxActivePerKey
+  const countRunning = (key: string | undefined, change: 1 | -1): void => {
+    if (key === undefined) return
+    const running = (activeByKey.get(key) ?? 0) + change
+    if (running > 0) activeByKey.set(key, running)
+    else activeByKey.delete(key)
+  }
+
+  // A finished task hands its slot straight to the first waiting task whose key may run, so `active` does not
+  // drop and rise again and a newcomer cannot slip in ahead of the line.
+  const release = (key?: string): void => {
+    countRunning(key, -1)
+    const index = line.findIndex((waiting) => mayRun(waiting.key))
+    if (index === -1) {
+      active -= 1
+      return
+    }
+    const [next] = line.splice(index, 1)
+    countRunning(next.key, 1)
+    next.start()
   }
 
   const givePlaceBack = (key: string): void => {
@@ -68,14 +87,17 @@ export function createConcurrencyGate({
     async run(task, { key }: { key?: string } = {}) {
       const held = key === undefined ? 0 : (placesByKey.get(key) ?? 0)
       if (held >= maxPerKey) return GATE_FULL
-      if (active >= limit && line.length >= maxQueue) return GATE_FULL
+      const startsNow = active < limit && mayRun(key)
+      if (!startsNow && line.length >= maxQueue) return GATE_FULL
       if (key !== undefined) placesByKey.set(key, held + 1)
-      if (active < limit) active += 1
-      else await new Promise<void>((resolve) => line.push(resolve))
+      if (startsNow) {
+        active += 1
+        countRunning(key, 1)
+      } else await new Promise<void>((start) => line.push({ key, start }))
       try {
         return await task()
       } finally {
-        release()
+        release(key)
         if (key !== undefined) givePlaceBack(key)
       }
     },

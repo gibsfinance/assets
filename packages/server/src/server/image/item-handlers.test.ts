@@ -323,8 +323,12 @@ describe('item gate sizing', () => {
   it('lets one caller load a twelve-picture gallery while another caller still gets in', async () => {
     const { createConcurrencyGate, GATE_FULL, GATE_QUEUE_PER_SLOT } =
       await vi.importActual<typeof import('./concurrency-gate')>('./concurrency-gate')
-    const { ITEM_CONCURRENCY, ITEM_PLACES_PER_CALLER } = await import('./item-handlers')
-    const gate = createConcurrencyGate({ limit: ITEM_CONCURRENCY, maxPerKey: ITEM_PLACES_PER_CALLER })
+    const { ITEM_CONCURRENCY, ITEM_PLACES_PER_CALLER, ITEM_RUNNING_PER_CALLER } = await import('./item-handlers')
+    const gate = createConcurrencyGate({
+      limit: ITEM_CONCURRENCY,
+      maxPerKey: ITEM_PLACES_PER_CALLER,
+      maxActivePerKey: ITEM_RUNNING_PER_CALLER,
+    })
     let release = () => {}
     const blocked = new Promise<void>((resolve) => (release = resolve))
     const gallery = Array.from({ length: 12 }, (_, index) =>
@@ -336,11 +340,12 @@ describe('item gate sizing', () => {
         { key: 'gallery-visitor' },
       ),
     )
-    const other = gate.run(async () => 'other', { key: 'someone-else' })
+    // While every gallery picture is still blocked, another caller runs to completion.
+    expect(await gate.run(async () => 'other', { key: 'someone-else' })).toBe('other')
     release()
     expect(await Promise.all(gallery)).not.toContain(GATE_FULL)
-    expect(await other).toBe('other')
     // One caller can never hold every place.
     expect(ITEM_PLACES_PER_CALLER).toBeLessThan(ITEM_CONCURRENCY * (1 + GATE_QUEUE_PER_SLOT))
+    expect(ITEM_RUNNING_PER_CALLER).toBeLessThan(ITEM_CONCURRENCY)
   })
 })
