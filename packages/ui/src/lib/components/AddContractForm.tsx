@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { formatCost } from '../utils/account'
-import { contractAddressProblem, PIN_CHAINS, pinDraftFrom, standardName, type PinDraft } from '../utils/pins'
+import { contractAddressProblem, pinDraftFrom, standardName, type PinDraft } from '../utils/pins'
+import { useItemChains } from '../hooks/useItemChains'
 import ChainMenu from './ChainMenu'
 import { PreviewImage } from './PinnedContracts'
 
@@ -21,9 +22,6 @@ export type AddContractFormProps = {
   onDraftChange: (draft: PinDraft | null) => void
   onSubmit: (draft: PinDraft) => void
 }
-
-/** The default chain the form starts on. */
-const DEFAULT_CHAIN_ID = PIN_CHAINS[0].chainId
 
 /** Token numbers of the sample images the preview card shows. */
 const SAMPLE_TOKEN_NUMBERS = [1, 2, 3] as const
@@ -96,7 +94,9 @@ function PreviewPanel({ preview, draft }: { preview: PinPreviewState; draft: Pin
  * @param props - The preview, the pin's state, and the handlers.
  */
 export default function AddContractForm({ preview, pending, error, onDraftChange, onSubmit }: AddContractFormProps) {
-  const [chainId, setChainId] = useState(DEFAULT_CHAIN_ID)
+  const chains = useItemChains()
+  // The form starts on the first chain offered, which is Ethereum while the server's list loads.
+  const [chainId, setChainId] = useState(chains[0].chainId)
   const [address, setAddress] = useState('')
   const problem = contractAddressProblem(address)
   const draft = pinDraftFrom(chainId, address)
@@ -112,7 +112,7 @@ export default function AddContractForm({ preview, pending, error, onDraftChange
         <div className="flex flex-col gap-2">
           <span className="text-sm text-content-muted">Chain</span>
           <ChainMenu
-            chains={PIN_CHAINS}
+            chains={chains}
             selectedChainId={chainId}
             onSelect={(nextChainId) => {
               setChainId(nextChainId)

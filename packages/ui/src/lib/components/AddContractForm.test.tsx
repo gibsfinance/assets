@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, cleanup } from '@testing-library/react'
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import AddContractForm, { type AddContractFormProps } from './AddContractForm'
+import { PIN_CHAINS } from '../utils/pins'
+
+// The form reads its chains from the server; the tests give it the short list instead.
+vi.mock('../hooks/useItemChains', () => ({ useItemChains: () => PIN_CHAINS }))
 
 const ADDRESS = '0x7e6E0F1d8C54D2F9a6c8B0E5f2d1C3A4B5e6F708'
 

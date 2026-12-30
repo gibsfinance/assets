@@ -20,3 +20,12 @@ export const SingleChain: Story = { args: { chains: PIN_CHAINS.slice(0, 1), sele
 
 /** A chain identifier this list does not name still reads as a chain. */
 export const UnnamedChain: Story = { args: { selectedChainId: 999_999 } }
+
+/** Forty chains, so the filter box is what finds one. */
+const MANY_CHAINS = Array.from({ length: 40 }, (_, index) => ({
+  chainId: 1000 + index,
+  name: `Test chain ${index + 1}`,
+}))
+
+/** A long list of chains: the menu scrolls, and the filter box narrows it. */
+export const LongList: Story = { args: { chains: MANY_CHAINS, selectedChainId: 1000 } }
