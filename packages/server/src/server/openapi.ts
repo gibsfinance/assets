@@ -996,6 +996,35 @@ export const openapi = {
         responses: TOKEN_LIST_RESPONSE,
       },
     },
+    '/image/item-chains': {
+      get: {
+        tags: ['Image Endpoints'],
+        summary: 'Chains item pictures can be read on',
+        'x-example': '/image/item-chains',
+        description:
+          'Every chain viem knows, so any EVM chain with an item standard can be read. Chains that valve.city serves come first, in a fixed order; the rest follow by name. Each entry gives the chain id, its name and whether it is a testnet. Nothing is probed per request.',
+        responses: {
+          '200': {
+            description: 'The chains, in order.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: { type: 'integer' },
+                      name: { type: 'string' },
+                      testnet: { type: 'boolean' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
     '/image/{chainId}': {
       get: {
         tags: ['Image Endpoints'],

@@ -154,8 +154,8 @@ describe('getItemImage', () => {
     expect(mocks.read).not.toHaveBeenCalled()
   })
 
-  it('answers 404 for a chain that is not configured', async () => {
-    const { res } = await run({ chainId: '999', address: ADDRESS, tokenNumber: '1' })
+  it('answers 404 for a chain id viem does not know', async () => {
+    const { res } = await run({ chainId: '987654321', address: ADDRESS, tokenNumber: '1' })
     expect(res.statusCode).toBe(404)
     expect(res.body).toEqual({ error: 'unsupported-chain' })
   })
@@ -347,5 +347,21 @@ describe('item gate sizing', () => {
     // One caller can never hold every place.
     expect(ITEM_PLACES_PER_CALLER).toBeLessThan(ITEM_CONCURRENCY * (1 + GATE_QUEUE_PER_SLOT))
     expect(ITEM_RUNNING_PER_CALLER).toBeLessThan(ITEM_CONCURRENCY)
+  })
+})
+
+describe('getItemChains', () => {
+  it('answers the chain list as JSON, valve-served chains first, with a cache lifetime', async () => {
+    const { getItemChains } = await import('./item-handlers')
+    const headers: Record<string, string> = {}
+    let body: unknown
+    const res = {
+      setHeader: (name: string, value: string) => (headers[name.toLowerCase()] = value),
+      json: (value: unknown) => (body = value),
+    } as unknown as Response
+    getItemChains({} as Request, res, vi.fn())
+    expect(headers['cache-control']).toMatch(/^public, max-age=\d+$/)
+    expect(body).toEqual(expect.arrayContaining([{ id: 1, name: 'Ethereum', testnet: false }]))
+    expect((body as { id: number }[])[0]?.id).toBe(1)
   })
 })

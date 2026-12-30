@@ -25,6 +25,15 @@ import {
 import { fetchMetadataText } from '../../item-image/item-metadata'
 import { itemStore, type StoredPicture } from '../../item-image/item-store'
 import { parseTokenNumber } from '../../item-image/token-number'
+import {
+  chainEndpoints,
+  createLeastRecentlyUsedCache,
+  createValveServedCheck,
+  ITEM_READER_CACHE_SIZE,
+  itemChainList,
+  overrideEndpoints,
+  viemChainById,
+} from '../../item-image/item-chain'
 
 /** Time one chain call may take, per RPC address, in milliseconds. */
 export const ITEM_CHAIN_TIMEOUT_MS = 5000
@@ -92,12 +101,19 @@ const itemRemoteImages = createRemoteImageLoader({
   shedTransientFailures: true,
 })
 
-/** Readers, one per chain, built on first use. */
-const readers = new Map<number, ContractReader>()
+/** Readers, one per chain, built on first use. The least recently used is dropped, so a caller cannot grow the count. */
+const readers = createLeastRecentlyUsedCache<number, ContractReader>(ITEM_READER_CACHE_SIZE)
+
+/** Whether valve's proxy serves a chain. With no key set it answers false and nothing is probed. */
+const valveServedCheck = createValveServedCheck({
+  valveKey: config.valveRpcKey,
+  fetchImpl: projectFetch as typeof fetch,
+  now: Date.now,
+})
 
 /**
- * The reader for a chain, or undefined when the chain is not configured. The chain list loads on
- * first use, because importing it starts the terminal view.
+ * The reader for a chain, or undefined when viem does not know the chain id. It reads through valve's proxy when
+ * the proxy serves the chain, then the chain's `RPC_<id>` addresses, then viem's public address.
  *
  * @param chainId The chain id.
  * @returns The reader, or undefined.
@@ -105,10 +121,19 @@ const readers = new Map<number, ContractReader>()
 async function readerFor(chainId: number): Promise<ContractReader | undefined> {
   const existing = readers.get(chainId)
   if (existing) return existing
-  const { default: loadChains } = await import('../../chains')
-  const chain = Object.values(loadChains()).find((candidate) => candidate.id === chainId)
+  const chain = viemChainById(chainId)
   if (!chain) return undefined
-  const reader = createChainReader({ chain, timeoutMs: ITEM_CHAIN_TIMEOUT_MS, gasCap: ITEM_READ_GAS_CAP })
+  const http = chainEndpoints({
+    chain,
+    valveKey: config.valveRpcKey,
+    valveServes: await valveServedCheck(chainId),
+    overrides: overrideEndpoints(chainId, process.env),
+  })
+  const reader = createChainReader({
+    chain: { ...chain, rpcUrls: { ...chain.rpcUrls, default: { ...chain.rpcUrls.default, http } } },
+    timeoutMs: ITEM_CHAIN_TIMEOUT_MS,
+    gasCap: ITEM_READ_GAS_CAP,
+  })
   readers.set(chainId, reader)
   return reader
 }
@@ -117,7 +142,7 @@ async function readerFor(chainId: number): Promise<ContractReader | undefined> {
 const sharedEmbeddedPictures = createEmbeddedPictureCache(() => Date.now())
 
 /** The item image services, one per chain, built on first use from that chain's reader. Each keeps its caches. */
-const answerers = new Map<number, ItemAnswerer>()
+const answerers = createLeastRecentlyUsedCache<number, ItemAnswerer>(ITEM_READER_CACHE_SIZE)
 
 /**
  * The item image service for a chain. The reader is the chain's own, so the service needs no lookup of its own.
@@ -307,4 +332,19 @@ export async function answerItemPicture(chainId: number, request: ItemImageReque
   return reader
     ? answererFor(chainId, reader)(request, AbortSignal.timeout(ITEM_REQUEST_DEADLINE_MS))
     : { kind: 'unavailable' }
+}
+
+/** The chains item pictures can be read on, computed once. */
+const ITEM_CHAINS = itemChainList()
+
+/**
+ * Express handler for `GET /image/item-chains`: the chains item pictures can be read on, valve-served ones first.
+ * It answers from a fixed list and probes nothing, so a request costs no chain call.
+ *
+ * @param _req The request.
+ * @param res The response.
+ */
+export const getItemChains: RequestHandler = (_req, res) => {
+  res.setHeader('Cache-Control', `public, max-age=${config.cacheSeconds}`)
+  res.json(ITEM_CHAINS)
 }
