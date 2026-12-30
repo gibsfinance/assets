@@ -66,6 +66,7 @@ describe('Layout', () => {
     renderAt('/')
     expect(screen.getByRole('link', { name: 'Gib.Show' }).getAttribute('href')).toBe('/')
     expect(screen.getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe('/docs')
+    expect(screen.getByRole('link', { name: 'Account' }).getAttribute('href')).toBe('/account')
     expect(screen.getByRole('link', { name: 'Studio' }).getAttribute('href')).toBe('/studio')
   })
 
