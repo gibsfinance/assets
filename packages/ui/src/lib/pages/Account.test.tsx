@@ -182,6 +182,22 @@ describe('Account page, signed out', () => {
   })
 })
 
+/** The top-up section sits behind its button until the person opens it. */
+const openTopUp = async () => fireEvent.click(await screen.findByRole('button', { name: 'Add credit' }))
+
+/** The contract address field. The pin form sits behind its button once contracts are pinned. */
+const pinAddressField = async () => {
+  const opener = await screen.findByRole('button', { name: 'Pin a contract' }).catch(() => null)
+  if (opener) fireEvent.click(opener)
+  return screen.findByLabelText('Contract address')
+}
+
+/** The remove control, opened from its contract's details first. */
+const openRemove = async () => {
+  fireEvent.click(await screen.findByText('Details'))
+  return screen.findByRole('button', { name: 'Remove' })
+}
+
 describe('Account page, signed in', () => {
   it('shows the overview, the pinned contract, the ledger and the top-up', async () => {
     stubRoutes(signedInRoutes())
@@ -191,7 +207,7 @@ describe('Account page, signed in', () => {
     expect(screen.getByText('25 days')).toBeTruthy()
     expect(screen.getAllByText('Base').length).toBeGreaterThan(0)
     expect(screen.getByText('0x7e6E0F1d...e6F708')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Top up' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add credit' })).toBeTruthy()
     expect(screen.getAllByText('Base')[0]).toBeTruthy()
   })
   it('shows the loading states while the account reads', async () => {
@@ -221,12 +237,14 @@ describe('Account page, signed in', () => {
   it('says billing is off, from the status, and shows no top-up form', async () => {
     stubRoutes({ ...signedInRoutes(), 'GET /billing/status': json(200, { ...(await billingOffBody()) }) })
     renderPage()
+    await openTopUp()
     expect(await screen.findByText('Billing is not enabled on this server.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Top up' })).toBeNull()
   })
   it('reports a billing status that could not be read', async () => {
     stubRoutes({ ...signedInRoutes(), 'GET /billing/status': json(500) })
     renderPage()
+    await openTopUp()
     expect(await screen.findByText('Billing status could not be checked.')).toBeTruthy()
   })
   it('adds a contract, showing its standard and cost before the pin, and refreshes the list', async () => {
@@ -240,30 +258,30 @@ describe('Account page, signed in', () => {
       },
     })
     renderPage()
-    fireEvent.change(await screen.findByLabelText('Contract address'), { target: { value: CONTRACT } })
+    fireEvent.change(await pinAddressField(), { target: { value: CONTRACT } })
     expect(await screen.findByText(/ERC-721/)).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: 'Pin for $0.30 a day' }))
-    expect(await screen.findByRole('button', { name: 'Remove' })).toBeTruthy()
+    expect(await openRemove()).toBeTruthy()
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toBe(true)
   })
   it('explains a refused add: a duplicate and a contract with no token standard', async () => {
     stubRoutes({ ...signedInRoutes(), 'POST /account/pins': json(409) })
     renderPage()
-    fireEvent.change(await screen.findByLabelText('Contract address'), { target: { value: CONTRACT } })
+    fireEvent.change(await pinAddressField(), { target: { value: CONTRACT } })
     fireEvent.click(await screen.findByRole('button', { name: 'Pin for $0.30 a day' }))
     expect(await screen.findByText('This contract is already pinned on this account.')).toBeTruthy()
   })
   it('explains an add the server could not carry out', async () => {
     stubRoutes({ ...signedInRoutes(), 'POST /account/pins': json(422, { error: 'not-a-token-contract' }) })
     renderPage()
-    fireEvent.change(await screen.findByLabelText('Contract address'), { target: { value: CONTRACT } })
+    fireEvent.change(await pinAddressField(), { target: { value: CONTRACT } })
     fireEvent.click(await screen.findByRole('button', { name: 'Pin for $0.30 a day' }))
     expect(await screen.findByText('No token standard was detected, so this address cannot be pinned.')).toBeTruthy()
   })
   it('explains a failed add with the status it failed with', async () => {
     stubRoutes({ ...signedInRoutes(), 'POST /account/pins': json(500) })
     renderPage()
-    fireEvent.change(await screen.findByLabelText('Contract address'), { target: { value: CONTRACT } })
+    fireEvent.change(await pinAddressField(), { target: { value: CONTRACT } })
     fireEvent.click(await screen.findByRole('button', { name: 'Pin for $0.30 a day' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/Something went wrong/)
   })
@@ -278,26 +296,27 @@ describe('Account page, signed in', () => {
       },
     })
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+    fireEvent.click(await openRemove())
     fireEvent.click(await screen.findByRole('button', { name: 'Stop pinning' }))
     expect(await screen.findByText(/No contracts pinned yet/)).toBeTruthy()
   })
   it('shows a refused removal', async () => {
     stubRoutes({ ...signedInRoutes(), [`DELETE /account/pins/8453/${CONTRACT}`]: json(404) })
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+    fireEvent.click(await openRemove())
     fireEvent.click(await screen.findByRole('button', { name: 'Stop pinning' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/Something went wrong/)
   })
   it('says the contract could not be checked when the preview fails', async () => {
     stubRoutes({ ...signedInRoutes(), 'GET /account/pins/preview': json(500) })
     renderPage()
-    fireEvent.change(await screen.findByLabelText('Contract address'), { target: { value: CONTRACT } })
+    fireEvent.change(await pinAddressField(), { target: { value: CONTRACT } })
     expect(await screen.findByText(/could not be checked/)).toBeTruthy()
   })
   it('shows the top-up as being checked while billing has not answered', async () => {
     stubRoutes({ ...signedInRoutes(), 'GET /billing/status': () => new Promise<Response>(() => {}) })
     renderPage()
+    await openTopUp()
     expect(await screen.findByText('Checking billing…')).toBeTruthy()
   })
   it('shows a removal in progress on its own row', async () => {
@@ -306,9 +325,23 @@ describe('Account page, signed in', () => {
       [`DELETE /account/pins/8453/${CONTRACT}`]: () => new Promise<Response>(() => {}),
     })
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+    fireEvent.click(await openRemove())
     fireEvent.click(await screen.findByRole('button', { name: 'Stop pinning' }))
     expect(await screen.findByRole('button', { name: 'Stopping…' })).toBeTruthy()
+  })
+  it('shows the five most recent ledger rows, and every row on request', async () => {
+    const rows = Array.from({ length: 7 }, (_, index) => ({
+      kind: 'top-up',
+      amountMicroDollars: 1_000_000,
+      chain: 'base-sepolia',
+      createdAt: `2026-12-${10 + index}T10:00:00Z`,
+    }))
+    stubRoutes({ ...signedInRoutes(), 'GET /account/ledger': json(200, { balanceMicroDollars: 12_500_000, rows }) })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all' }))
+    expect(await screen.findByRole('heading', { name: 'All activity' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Show recent only' }))
+    expect(await screen.findByRole('heading', { name: 'Recent activity' })).toBeTruthy()
   })
   it('signs out', async () => {
     let signedIn = true
@@ -342,6 +375,7 @@ describe('Account page, signed in', () => {
     stubRoutes(signedInRoutes())
     vi.mocked(createPaymentFetch).mockResolvedValueOnce(paid(true) as unknown as typeof fetch)
     renderPage()
+    await openTopUp()
     fireEvent.click(await screen.findByRole('button', { name: 'Top up' }))
     expect(await screen.findByText('Credit added to your account.')).toBeTruthy()
     expect(switchWalletChain).toHaveBeenCalledWith(wallet, 8453)
@@ -353,6 +387,7 @@ describe('Account page, signed in', () => {
     stubRoutes(signedInRoutes())
     vi.mocked(createPaymentFetch).mockResolvedValueOnce(vi.fn(json(503)) as unknown as typeof fetch)
     renderPage()
+    await openTopUp()
     fireEvent.click(await screen.findByRole('button', { name: 'Top up' }))
     expect(await screen.findByText('Billing is not enabled on this server.')).toBeTruthy()
   })
@@ -360,6 +395,7 @@ describe('Account page, signed in', () => {
     stubRoutes(signedInRoutes())
     vi.mocked(injectedWallet).mockReturnValue(undefined)
     renderPage()
+    await openTopUp()
     fireEvent.click(await screen.findByRole('button', { name: 'Top up' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/No wallet was found/)
   })

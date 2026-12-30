@@ -55,3 +55,9 @@ export const Error: Story = { args: { status: 'error' } }
 export const LongText: Story = {
   args: { balanceMicroDollars: 987_654_321_000_000, dailyCostMicroDollars: 1_000_000 },
 }
+
+/** A new account: the balance is empty, nothing is pinned, and there is no history to chart. */
+export const NewAccount: Story = { args: { balanceMicroDollars: 0, dailyCostMicroDollars: 0, usageDays: [] } }
+
+/** Two days of history: the chart waits for three, and the sentence says so. */
+export const EarlyHistory: Story = { args: { usageDays: usageDays.slice(-2) } }

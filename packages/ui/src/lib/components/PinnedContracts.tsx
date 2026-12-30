@@ -32,22 +32,22 @@ export function PreviewImage({
   tokenNumber: number
 }) {
   const [failed, setFailed] = useState(false)
-  if (failed) return <span aria-hidden="true" className="size-14 rounded-md bg-surface-control" />
+  if (failed) return <span aria-hidden="true" className="size-14 rounded-lg bg-surface-control" />
   return (
     <img
       src={getApiUrl(`/image/${chainId}/${address}/${tokenNumber}`)}
       alt=""
       loading="lazy"
       onError={() => setFailed(true)}
-      className="size-14 rounded-md bg-surface-control object-cover"
+      className="size-14 rounded-lg bg-surface-control object-cover"
     />
   )
 }
 
-/** One figure in a pin's row. The label and the figure never wrap. */
+/** One figure in a pin's details. The label and the figure never wrap. */
 function Stat({ label, children }: { label: string; children: string }) {
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex min-w-0 flex-col gap-0.5">
       <dt className="whitespace-nowrap text-xs text-content-muted">{label}</dt>
       <dd className="whitespace-nowrap tabular-nums text-content-body">{children}</dd>
     </div>
@@ -55,80 +55,102 @@ function Stat({ label, children }: { label: string; children: string }) {
 }
 
 /**
- * One pinned contract. Removing it takes two steps: the first names what happens, the second does it.
+ * The part of a pin a person opens on purpose: its address, standard, stored figures, and removal. Removing takes
+ * two steps: a quiet link names what happens, then the confirmation does it.
  *
  * @param props - The pin, whether its removal is running, and the handler for the second step.
  */
-function PinRow({ pin, removing, onRemove }: { pin: Pin; removing: boolean; onRemove: () => void }) {
+function PinDetails({ pin, removing, onRemove }: { pin: Pin; removing: boolean; onRemove: () => void }) {
   const [confirming, setConfirming] = useState(false)
   const short = truncateAddress(pin.address)
   return (
-    <li className="flex flex-col gap-5 py-6 lg:flex-row lg:items-center lg:gap-8">
-      <div className="flex gap-2" aria-hidden="true">
-        {PREVIEW_TOKEN_NUMBERS.map((tokenNumber) => (
-          <PreviewImage key={tokenNumber} chainId={pin.chainId} address={pin.address} tokenNumber={tokenNumber} />
-        ))}
+    <div className="flex flex-col gap-4 pt-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {pin.name !== null && <span className="font-mono">{short}</span>}
+        <CopyButton variant="icon" text={pin.address} label="Copy address" />
+        <span>{pin.standard === null ? 'Standard not recorded' : standardName(pin.standard)}</span>
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-sm text-content-muted">{pinChainName(pin.chainId)}</span>
-        <div className="flex items-center gap-2">
-          <span
-            className={
-              pin.name === null ? 'font-mono text-content-strong' : 'truncate font-medium text-content-strong'
-            }>
-            {pin.name ?? short}
-          </span>
-          <CopyButton variant="icon" text={pin.address} label="Copy address" />
-        </div>
-        {pin.name !== null && <span className="font-mono text-sm text-content-muted">{short}</span>}
-        <span className="text-sm text-content-muted">
-          {pin.standard === null ? 'Standard not recorded' : standardName(pin.standard)}
-        </span>
-      </div>
-      <dl className="grid flex-1 grid-cols-2 gap-x-8 gap-y-4 text-sm sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
         <Stat label="Items stored">{pin.itemsStored.toLocaleString('en-US')}</Stat>
         <Stat label="Bytes stored">{formatBytes(pin.bytesStored)}</Stat>
         <Stat label="Last invalidated">
           {pin.lastInvalidatedAt === null ? 'Never' : new Date(pin.lastInvalidatedAt).toLocaleDateString()}
         </Stat>
-        <Stat label="Cost">{`${formatCost(pin.dailyCostMicroDollars)} a day`}</Stat>
       </dl>
       {confirming ? (
-        <div className="flex flex-col gap-3 lg:w-64">
-          <p className="text-sm text-content-body">
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="mr-auto text-content-body">
             Stop pinning {short}? Its images go back to the usual rule: stored only while they are hot.
           </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={removing}
-              onClick={onRemove}
-              className="rounded-md bg-danger px-3 py-2 text-sm font-medium text-content-inverse hover:bg-danger-hover disabled:opacity-60">
-              {removing ? 'Stopping…' : 'Stop pinning'}
-            </button>
-            <button
-              type="button"
-              disabled={removing}
-              onClick={() => setConfirming(false)}
-              className="rounded-md border border-border-input px-3 py-2 text-sm text-content-control hover:bg-surface-control">
-              Keep pinning
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={removing}
+            onClick={onRemove}
+            className="rounded-md bg-danger px-3 py-2 font-medium text-content-inverse hover:bg-danger-hover disabled:opacity-60">
+            {removing ? 'Stopping…' : 'Stop pinning'}
+          </button>
+          <button
+            type="button"
+            disabled={removing}
+            onClick={() => setConfirming(false)}
+            className="rounded-md px-3 py-2 text-content-control hover:bg-surface-control">
+            Keep pinning
+          </button>
         </div>
       ) : (
-        <button
-          type="button"
-          onClick={() => setConfirming(true)}
-          className="w-fit rounded-md px-3 py-2 text-sm text-content-control underline-offset-4 hover:text-danger hover:underline">
-          Remove
-        </button>
+        <div>
+          <button
+            type="button"
+            onClick={() => setConfirming(true)}
+            className="rounded-md px-2 py-1 text-content-muted underline-offset-4 hover:text-danger hover:underline">
+            Remove
+          </button>
+        </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * One pinned contract, at a glance: its item pictures, name, chain and cost a day. Its address, stored figures and
+ * removal sit behind a details disclosure.
+ *
+ * @param props - The pin, whether its removal is running, and the handler for the second step.
+ */
+function PinRow({ pin, removing, onRemove }: { pin: Pin; removing: boolean; onRemove: () => void }) {
+  return (
+    <li className="flex flex-col py-5">
+      <div className="flex items-center gap-4">
+        <div className="flex shrink-0 gap-2" aria-hidden="true">
+          {PREVIEW_TOKEN_NUMBERS.map((tokenNumber) => (
+            <PreviewImage key={tokenNumber} chainId={pin.chainId} address={pin.address} tokenNumber={tokenNumber} />
+          ))}
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span
+            className={
+              pin.name === null
+                ? 'min-w-0 truncate font-mono text-content-strong'
+                : 'min-w-0 truncate font-medium text-content-strong'
+            }>
+            {pin.name ?? truncateAddress(pin.address)}
+          </span>
+          <span className="text-sm text-content-muted">{pinChainName(pin.chainId)}</span>
+        </div>
+        <span className="whitespace-nowrap font-medium tabular-nums text-content-body">
+          {`${formatCost(pin.dailyCostMicroDollars)} a day`}
+        </span>
+      </div>
+      <details className="group text-sm text-content-muted">
+        <summary className="mt-3 w-fit cursor-pointer list-none rounded-md hover:text-content-body">Details</summary>
+        <PinDetails pin={pin} removing={removing} onRemove={onRemove} />
+      </details>
     </li>
   )
 }
 
 /**
- * The account's pinned contracts. Each row shows what the pin stores and costs, and a few of its item images.
+ * The account's pinned contracts. Each row shows its item pictures, name, chain and cost a day.
  *
  * @param props - The list's state and the handler that removes a pin.
  */
@@ -140,11 +162,10 @@ export default function PinnedContracts(props: PinnedContractsProps) {
         Your pinned contracts could not be loaded. Reload the page to try again.
       </p>
     )
-  if (props.pins.length === 0)
-    return <p className="text-content-subtle">No contracts pinned yet. Pin one below to store its item images.</p>
+  if (props.pins.length === 0) return <p className="text-content-muted">No contracts pinned yet.</p>
   return (
     <div className="flex flex-col gap-4">
-      <ul className="flex flex-col divide-y divide-border-subtle border-y border-border-subtle">
+      <ul className="flex flex-col divide-y divide-border-subtle">
         {props.pins.map((pin) => (
           <PinRow
             key={pinKey(pin)}
