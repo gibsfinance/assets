@@ -26,11 +26,13 @@ const contractWith = ({
   tokenUri = ok('https://meta.example/7.json'),
   supportsOutcome,
   decimals = reverted,
+  ownerOf,
 }: {
   supports?: string[]
   tokenUri?: ContractReadOutcome
   supportsOutcome?: ContractReadOutcome
   decimals?: ContractReadOutcome
+  ownerOf?: ContractReadOutcome
 }) =>
   vi.fn(async (_chainId: number, read: ContractRead): Promise<ContractReadOutcome> => {
     if (read.functionName === 'supportsInterface') {
@@ -38,6 +40,7 @@ const contractWith = ({
       return ok(supports.includes(read.args[0] as string))
     }
     if (read.functionName === 'decimals') return decimals
+    if (read.functionName === 'ownerOf' && ownerOf) return ownerOf
     return tokenUri
   })
 
@@ -212,6 +215,36 @@ describe('createItemImageService', () => {
       kind: 'not-found',
       reason: 'no-such-token',
     })
+  })
+
+  it('answers no-token-metadata when tokenURI reverts but the token has an owner', async () => {
+    const readContract = contractWith({
+      supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc721],
+      tokenUri: reverted,
+      ownerOf: ok('0x49960769Aa50b533aa628AcDAa054bD5263d0d42'),
+    })
+    expect(await createItemImageService(dependenciesWith({ readContract }))(REQUEST)).toEqual({
+      kind: 'not-found',
+      reason: 'no-token-metadata',
+    })
+    expect(readContract).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ functionName: 'ownerOf', args: [7n] }),
+      expect.anything(),
+    )
+  })
+
+  it('answers no-such-token for an ERC-1155 token whose uri reverts, without asking for an owner', async () => {
+    const readContract = contractWith({ supports: [INTERFACE_IDS.erc165, INTERFACE_IDS.erc1155], tokenUri: reverted })
+    expect(await createItemImageService(dependenciesWith({ readContract }))(REQUEST)).toEqual({
+      kind: 'not-found',
+      reason: 'no-such-token',
+    })
+    expect(readContract).not.toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ functionName: 'ownerOf' }),
+      expect.anything(),
+    )
   })
 
   it('answers unavailable, and keeps no answer, when the chain cannot be reached', async () => {

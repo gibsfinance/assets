@@ -309,6 +309,25 @@ export function createItemImageService(
     return unavailable('sanitizer unavailable')
   }
 
+  /**
+   * Why a token has no metadata address. A contract whose `tokenURI` reverts may still hold the token (Moonbirds
+   * does): when `ownerOf` names an owner, the token exists and publishes no metadata, which is not "no such token".
+   * An ERC-1155 contract cannot say whether a token exists, so its answer stays `no-such-token`.
+   */
+  const missingTokenUriReason = async (
+    request: ItemImageRequest & { tokenNumber: bigint },
+    standard: ItemStandard,
+    deadline: AbortSignal,
+  ): Promise<string> => {
+    if (standard !== 'erc721' && standard !== 'erc404') return 'no-such-token'
+    const owner = await readOrThrow(
+      request.chainId,
+      { address: request.address, abi: OWNER_OF_ABI, functionName: 'ownerOf', args: [request.tokenNumber] },
+      deadline,
+    )
+    return typeof owner === 'string' ? 'no-token-metadata' : 'no-such-token'
+  }
+
   const answerUncached = async (
     request: ItemImageRequest,
     key: string,
@@ -317,8 +336,9 @@ export function createItemImageService(
     if (request.tokenNumber === null) return collectionOf(request, key, deadline)
     const standard = await standardOf(request.chainId, request.address, deadline)
     if (!standard) return rememberNotFound(key, 'not-an-item-contract')
-    const tokenUri = await tokenUriOf({ ...request, tokenNumber: request.tokenNumber }, standard, deadline)
-    if (tokenUri === undefined) return rememberNotFound(key, 'no-such-token')
+    const item = { ...request, tokenNumber: request.tokenNumber }
+    const tokenUri = await tokenUriOf(item, standard, deadline)
+    if (tokenUri === undefined) return rememberNotFound(key, await missingTokenUriReason(item, standard, deadline))
     return pictureOf(tokenUri, key, deadline)
   }
 

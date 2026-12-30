@@ -41,8 +41,15 @@ export const ITEM_CONCURRENCY = 4
  */
 export const ITEM_REQUEST_DEADLINE_MS = 8000
 
-/** Places one caller may hold in the item gate, running or waiting. Half the slots, so one caller cannot take them all. */
-export const ITEM_PLACES_PER_CALLER = 2
+/**
+ * Places one caller may hold in the item gate, running or waiting: under half of its 36 places (4 running, a line of
+ * 32), so one caller cannot take them all. Enough for a page that shows a gallery of a collection's items; at 2, the
+ * third picture on any such page was refused.
+ */
+export const ITEM_PLACES_PER_CALLER = 16
+
+/** Item pictures one caller may fetch at once. Its other places wait, so another caller always finds a free slot. */
+export const ITEM_RUNNING_PER_CALLER = 2
 
 /** Item image requests a minute for one item, and for all items. */
 const ITEM_PER_IMAGE_LIMIT = 30
@@ -56,7 +63,11 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/
 
 const itemLimiter = createRateLimiter({ perImageLimit: ITEM_PER_IMAGE_LIMIT, globalLimit: ITEM_GLOBAL_LIMIT })
 const callerLimiter = createRateLimiter({ perImageLimit: ITEM_PER_CALLER_LIMIT, globalLimit: ITEM_GLOBAL_LIMIT })
-const gate = createConcurrencyGate({ limit: ITEM_CONCURRENCY, maxPerKey: ITEM_PLACES_PER_CALLER })
+const gate = createConcurrencyGate({
+  limit: ITEM_CONCURRENCY,
+  maxPerKey: ITEM_PLACES_PER_CALLER,
+  maxActivePerKey: ITEM_RUNNING_PER_CALLER,
+})
 
 /**
  * Largest item picture downloaded, in bytes. Link-mode token logos keep the shared 512 KB cap. A picture can

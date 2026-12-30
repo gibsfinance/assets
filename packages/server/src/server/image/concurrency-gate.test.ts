@@ -116,4 +116,53 @@ describe('createConcurrencyGate', () => {
     ).rejects.toThrow('boom')
     expect(await gate.run(async () => 'ok', { key: 'caller' })).toBe('ok')
   })
+
+  it('runs at most maxActivePerKey of one key at once, so another key still gets a slot', async () => {
+    const gate = createConcurrencyGate({ limit: 4, maxPerKey: 16, maxActivePerKey: 2 })
+    const log: string[] = []
+    const [a, b, c] = ['a', 'b', 'c'].map((name) => manualTask(log, name))
+    const first = gate.run(a.task, { key: 'gallery' })
+    const second = gate.run(b.task, { key: 'gallery' })
+    const third = gate.run(c.task, { key: 'gallery' })
+    await Promise.resolve()
+    // Two slots stay free, but the gallery may run only two; its third waits.
+    expect(gate.active).toBe(2)
+    expect(gate.waiting).toBe(1)
+    // Another caller is not held behind the gallery.
+    expect(await gate.run(async () => 'other', { key: 'someone-else' })).toBe('other')
+    expect(log).toEqual(['start a', 'start b'])
+    a.finish()
+    await first
+    await Promise.resolve()
+    // The gallery's own finished task hands its slot to the gallery's waiting one.
+    expect(log).toEqual(['start a', 'start b', 'start c'])
+    b.finish()
+    c.finish()
+    expect(await Promise.all([second, third])).toEqual(['b', 'c'])
+    expect(gate.active).toBe(0)
+  })
+
+  it('hands a freed slot past a waiting key at its running limit to the next key that may run', async () => {
+    const gate = createConcurrencyGate({ limit: 2, maxActivePerKey: 1 })
+    const log: string[] = []
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((name) => manualTask(log, name))
+    const runA = gate.run(a.task, { key: 'one' })
+    const runB = gate.run(b.task, { key: 'two' })
+    const runC = gate.run(c.task, { key: 'one' })
+    const runD = gate.run(d.task, { key: 'three' })
+    await Promise.resolve()
+    expect(log).toEqual(['start a', 'start b'])
+    b.finish()
+    await runB
+    await Promise.resolve()
+    // "one" is still running a, so the slot skips c and goes to d.
+    expect(log).toEqual(['start a', 'start b', 'start d'])
+    a.finish()
+    await runA
+    await Promise.resolve()
+    expect(log).toEqual(['start a', 'start b', 'start d', 'start c'])
+    c.finish()
+    d.finish()
+    expect(await Promise.all([runC, runD])).toEqual(['c', 'd'])
+  })
 })
