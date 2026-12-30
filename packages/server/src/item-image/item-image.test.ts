@@ -4,12 +4,14 @@ import type { ContractRead, ContractReadOutcome } from './chain-reader'
 import {
   createAnswerCache,
   createItemImageService,
+  NO_CONTRACT_READER,
   EMBEDDED_PICTURE_TTL_MS,
   type ItemImageDependencies,
   type ItemImageRequest,
   NOT_FOUND_TTL_MS,
 } from './item-image'
 import { INTERFACE_IDS } from './standards'
+import { TransientFailure } from './item-metadata'
 
 // A PNG signature followed by filler, so the format is read from the bytes.
 const PNG_BYTES = Buffer.from('89504e470d0a1a0a6e6f', 'hex')
@@ -52,6 +54,7 @@ const dependenciesWith = (overrides: Partial<ItemImageDependencies> = {}): ItemI
   fetchText: async () => '{"image":"https://img.example/7.png"}',
   loadRemote: async () => PNG_BYTES,
   sanitizeEmbedded: async (bytes) => ({ status: 'sanitized', bytes }),
+  readSolanaTokenUri: async () => null,
   now: () => 0,
   ...overrides,
 })
@@ -385,5 +388,49 @@ describe('createItemImageService, standards and collection pictures', () => {
     expect(await answer(REQUEST)).toEqual({ kind: 'unavailable' })
     expect(await answer(REQUEST)).toEqual({ kind: 'unavailable' })
     expect(loadRemote).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Solana items', () => {
+  const MINT_ADDRESS = `0x${'01'.repeat(32)}` as const
+  const SOLANA_REQUEST: ItemImageRequest = { chainId: 501, address: MINT_ADDRESS, tokenNumber: 0n }
+
+  it('answers the picture named by the metadata the RPC gives, and never reads a contract', async () => {
+    const readSolanaTokenUri = vi.fn(async () => 'https://meta.example/mint.json')
+    const readContract = vi.fn(async () => ok('unused'))
+    const fetchText = vi.fn(async () => '{"image":"https://img.example/mint.png"}')
+    const answer = createItemImageService(dependenciesWith({ readSolanaTokenUri, readContract, fetchText }))
+    expect(await answer(SOLANA_REQUEST)).toEqual({ kind: 'image', mediaType: 'image/png', bytes: PNG_BYTES })
+    expect(readSolanaTokenUri).toHaveBeenCalledWith(MINT_ADDRESS, { deadline: expect.any(AbortSignal) })
+    expect(fetchText).toHaveBeenCalledWith('https://meta.example/mint.json', { deadline: expect.any(AbortSignal) })
+    expect(readContract).not.toHaveBeenCalled()
+  })
+
+  it('remembers a mint that names no metadata, so the RPC is asked once', async () => {
+    const readSolanaTokenUri = vi.fn(async () => null)
+    const answer = createItemImageService(dependenciesWith({ readSolanaTokenUri }))
+    expect(await answer(SOLANA_REQUEST)).toEqual({ kind: 'not-found', reason: 'no-token-metadata' })
+    expect(await answer(SOLANA_REQUEST)).toEqual({ kind: 'not-found', reason: 'no-token-metadata' })
+    expect(readSolanaTokenUri).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers unavailable, and remembers nothing, when the RPC read fails', async () => {
+    const readSolanaTokenUri = vi.fn(async () => {
+      throw new TransientFailure('solana read failed')
+    })
+    const answer = createItemImageService(dependenciesWith({ readSolanaTokenUri }))
+    expect(await answer(SOLANA_REQUEST)).toEqual({ kind: 'unavailable' })
+    expect(await answer(SOLANA_REQUEST)).toEqual({ kind: 'unavailable' })
+    expect(readSolanaTokenUri).toHaveBeenCalledTimes(2)
+  })
+
+  it('answers unavailable from the placeholder contract reader, which no Solana request should reach', async () => {
+    expect(
+      await NO_CONTRACT_READER(
+        501,
+        { address: MINT_ADDRESS, abi: [], functionName: 'x', args: [] },
+        { deadline: AbortSignal.timeout(1000) },
+      ),
+    ).toEqual({ ok: false, reason: 'unavailable' })
   })
 })

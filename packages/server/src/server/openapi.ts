@@ -1079,6 +1079,31 @@ export const openapi = {
         },
       },
     },
+    '/image/solana-501/{mint}/item': {
+      get: {
+        tags: ['Image Endpoints'],
+        summary: 'Picture of one Solana NFT, from the metadata of its mint',
+        description:
+          'Reads the metadata address of the mint (its Token-2022 metadata extension, else its Metaplex metadata account) through SOLANA_RPC_URL, follows the metadata document to its picture, and sends the sanitized picture. A mint is one item, so there is no token number. The picture is kept for five minutes. Answers that are not a picture (404) are kept for ten minutes. Rate limited per item and per caller.',
+        'x-example': '/image/solana-501/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/item',
+        parameters: [
+          {
+            name: 'mint',
+            in: 'path',
+            required: true,
+            description: 'Base58 mint address, 32 bytes (a Solana token mint).',
+            schema: { type: 'string' },
+          },
+        ],
+        responses: {
+          '200': { description: 'The item picture, with its media type.' },
+          '400': { description: 'The mint is not a 32-byte base58 address.' },
+          '404': { description: 'The mint names no metadata, or its picture was refused.' },
+          '429': { description: 'Too many requests for this item or from this caller. Retry after 60 seconds.' },
+          '503': { description: 'The RPC or the picture could not be read right now. Retry after the time given.' },
+        },
+      },
+    },
     '/image/{chainId}/{address}': {
       get: {
         tags: ['Image Endpoints'],

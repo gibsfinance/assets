@@ -74,7 +74,7 @@ const recordBytes = (account: RawAccount | undefined): Uint8Array | null => {
  * The metadata address of each mint: its Token-2022 extension where it has one, otherwise its
  * Metaplex record. Mints with neither are left out.
  */
-const metadataAddressesByMint = async (
+export const metadataAddressesByMint = async (
   listedMints: string[],
   rpc: SolanaRpc,
   signal: AbortSignal,

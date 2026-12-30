@@ -171,7 +171,7 @@ describe('openapi covers the routes the server actually registers', () => {
     // 35: GET /stats/collection, the latest collection pass.
     // 48: the six billing and pin routes: GET /billing/status, GET and POST /account/pins, GET /account/pins/preview,
     // DELETE /account/pins/{chainId}/{address}, GET /account/usage.
-    // 49: GET /image/item-chains, the chains item pictures can be read on.
-    expect(operations).toBe(49)
+    // 50: GET /image/item-chains, the chains item pictures can be read on; GET /image/solana-501/{mint}/item, a Solana NFT picture.
+    expect(operations).toBe(50)
   })
 })

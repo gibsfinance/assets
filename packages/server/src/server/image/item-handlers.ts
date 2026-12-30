@@ -24,7 +24,13 @@ import {
   type ItemImageAnswer,
   type ItemImageRequest,
 } from '../../item-image/item-image'
-import { fetchMetadataText } from '../../item-image/item-metadata'
+import { fetchMetadataText, TransientFailure } from '../../item-image/item-metadata'
+import { NO_CONTRACT_READER } from '../../item-image/item-image'
+import { solanaItemAddress, solanaMintOfAddress, SOLANA_ITEM_CHAIN_ID } from '../../item-image/solana-item'
+import { metadataAddressesByMint } from '../../collect/solana-metadata-image'
+import { createSolanaRpc } from '../../collect/solana-rpc'
+import { readSolanaMetadataSettings } from '../../collect/solana-metadata-settings'
+import { failureLog } from '@gibs/utils'
 import { itemStore, type StoredPicture } from '../../item-image/item-store'
 import { parseTokenNumber } from '../../item-image/token-number'
 import {
@@ -176,18 +182,59 @@ function answererFor(chainId: number, reader: ContractReader): ItemAnswerer {
   if (existing) return existing
   const answer = createItemImageService({
     readContract: (_chainId, read, options) => reader(read, options),
-    fetchText: (uri, options) => fetchMetadataText(uri, options),
-    loadRemote: (request) => itemRemoteImages.load(request),
-    embeddedPictures: sharedEmbeddedPictures,
-    sanitizeEmbedded: (bytes, ext) =>
-      sanitizeWithPlace(sharedSanitizer, { bytes, ext }).catch(() => ({
-        status: 'unavailable' as const,
-        message: 'sanitizer failed',
-      })),
+    readSolanaTokenUri: solanaTokenUriOf,
+    ...sharedPictureDependencies,
   })
   answerers.set(chainId, answer)
   return answer
 }
+
+/** The picture services shared by every chain: the metadata reader, the remote loader and the sanitizer. */
+const sharedPictureDependencies = {
+  fetchText: (uri: string, options: { deadline: AbortSignal }) => fetchMetadataText(uri, options),
+  loadRemote: (request: { uri: string; ext: string; deadline: AbortSignal }) => itemRemoteImages.load(request),
+  embeddedPictures: sharedEmbeddedPictures,
+  sanitizeEmbedded: (bytes: Buffer, ext: string) =>
+    sanitizeWithPlace(sharedSanitizer, { bytes, ext }).catch(() => ({
+      status: 'unavailable' as const,
+      message: 'sanitizer failed',
+    })),
+}
+
+/** The Solana RPC reader, built from `SOLANA_RPC_URL` and its spacing, the same settings the collector reads. */
+const solanaSettings = readSolanaMetadataSettings(process.env)
+const solanaRpc = createSolanaRpc({
+  rpcUrl: solanaSettings.rpcUrl,
+  intervalMilliseconds: solanaSettings.rpcIntervalMilliseconds,
+  log: failureLog,
+})
+
+/**
+ * The metadata address of a Solana mint. A failed JSON-RPC call is a transient failure, so the caller answers 503.
+ * shortcut: valve's proxy may serve Solana too, but valve has not confirmed it, so this reads `SOLANA_RPC_URL` only.
+ *
+ * @param address The store address of the mint (see `solanaItemAddress`).
+ * @param options.deadline The request's deadline.
+ * @returns The metadata address, or null when the mint names none.
+ * @throws {TransientFailure} When the JSON-RPC read fails.
+ */
+async function solanaTokenUriOf(
+  address: `0x${string}`,
+  { deadline }: { deadline: AbortSignal },
+): Promise<string | null> {
+  const mint = solanaMintOfAddress(address)
+  const addresses = await metadataAddressesByMint([mint], solanaRpc, deadline).catch(() => {
+    throw new TransientFailure('solana read failed')
+  })
+  return addresses.get(mint) ?? null
+}
+
+/** The Solana item answer service. It has no contract reader: a Solana item is answered from its mint alone. */
+const solanaAnswerer: ItemAnswerer = createItemImageService({
+  readContract: NO_CONTRACT_READER,
+  readSolanaTokenUri: solanaTokenUriOf,
+  ...sharedPictureDependencies,
+})
 
 /** Answers one item request within the deadline it is given. */
 type ItemAnswerer = (request: ItemImageRequest, deadline: AbortSignal) => Promise<ItemImageAnswer>
@@ -284,6 +331,52 @@ function sendNotPicture(res: Response, answer: Exclude<ItemImageAnswer, { kind: 
 type ItemRouteParams = { chainId: string; address: string; tokenNumber?: string }
 
 /**
+ * The shared path of an item request once it is parsed: the stored copy, the budgets, the gate, the answer and
+ * the store offer. The chain's reader is looked up inside the gate, so a request waits for its place first.
+ *
+ * @param res The response.
+ * @param request The parsed request.
+ * @param answerWith Answers the request within the deadline it is given.
+ */
+async function serveItemRequest(
+  res: Response,
+  request: ParsedItemRequest,
+  answerWith: (deadline: AbortSignal) => Promise<ItemImageAnswer>,
+): Promise<void> {
+  const stored =
+    request.tokenNumber === null
+      ? null
+      : await itemStore().serveStored({ ...request, tokenNumber: request.tokenNumber })
+  if (stored) {
+    sendItemPicture(res, stored)
+    return
+  }
+  const refusal = budgetRefusal(request)
+  if (refusal) {
+    refuse(res, refusal)
+    return
+  }
+  const deadline = AbortSignal.timeout(ITEM_REQUEST_DEADLINE_MS)
+  const answer = await gate.run(() => answerWith(deadline), { key: request.caller ?? undefined })
+  if (answer === GATE_FULL) {
+    refuse(res, { status: 503, retryAfterSeconds: 2, message: 'Item images are busy' })
+    return
+  }
+  if (answer.kind !== 'image') {
+    sendNotPicture(res, answer)
+    return
+  }
+  // A collection picture has no token number, so it is never stored; only items are.
+  if (request.tokenNumber === null) {
+    setCollectionAttribution(res, request)
+  } else {
+    // Not awaited: the store writes behind the response, and it never throws.
+    void itemStore().offer({ ...request, tokenNumber: request.tokenNumber }, answer)
+  }
+  sendItemPicture(res, answer)
+}
+
+/**
  * Express handler for `GET /image/:chainId/:address/:tokenNumber` (the token picture) and, with no token number,
  * the collection picture of `/image/:chainId/:address` when that address has no token logo.
  *
@@ -306,38 +399,26 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
     res.status(404).json({ error: 'unsupported-chain' })
     return
   }
-  const stored =
-    parsed.tokenNumber === null ? null : await itemStore().serveStored({ ...parsed, tokenNumber: parsed.tokenNumber })
-  if (stored) {
-    sendItemPicture(res, stored)
+  await serveItemRequest(res, parsed, async (deadline) =>
+    answererFor(parsed.chainId, await readerFor(chain))(parsed, deadline),
+  )
+}
+
+/**
+ * Express handler for `GET /image/solana-501/:mint/item`: the picture of a Solana NFT, read from the metadata of its
+ * mint. The two-part path is the token logo's, and the item needs no token number, so the third part is `item`.
+ *
+ * @param req The request.
+ * @param res The response.
+ */
+export const getSolanaItemImage: RequestHandler = async (req, res) => {
+  const address = solanaItemAddress(req.params.mint)
+  if (!address) {
+    res.status(400).json({ error: 'invalid-item-address' })
     return
   }
-  const refusal = budgetRefusal(parsed)
-  if (refusal) {
-    refuse(res, refusal)
-    return
-  }
-  const deadline = AbortSignal.timeout(ITEM_REQUEST_DEADLINE_MS)
-  // The chain's reader (and so valve's probe) is looked up only once the request has a place in the gate.
-  const answer = await gate.run(async () => answererFor(parsed.chainId, await readerFor(chain))(parsed, deadline), {
-    key: parsed.caller ?? undefined,
-  })
-  if (answer === GATE_FULL) {
-    refuse(res, { status: 503, retryAfterSeconds: 2, message: 'Item images are busy' })
-    return
-  }
-  if (answer.kind !== 'image') {
-    sendNotPicture(res, answer)
-    return
-  }
-  // A collection picture has no token number, so it is never stored; only items are.
-  if (parsed.tokenNumber === null) {
-    setCollectionAttribution(res, parsed)
-  } else {
-    // Not awaited: the store writes behind the response, and it never throws.
-    void itemStore().offer({ ...parsed, tokenNumber: parsed.tokenNumber }, answer)
-  }
-  sendItemPicture(res, answer)
+  const request: ParsedItemRequest = { chainId: SOLANA_ITEM_CHAIN_ID, address, tokenNumber: 0n, caller: callerOf(req) }
+  await serveItemRequest(res, request, (deadline) => solanaAnswerer(request, deadline))
 }
 
 /**

@@ -26,6 +26,7 @@ describe('transient failures are not remembered', () => {
     let metadataCalls = 0
     const service = createItemImageService({
       readContract: erc721Chain,
+      readSolanaTokenUri: async () => null,
       fetchText: (uri) =>
         fetchMetadataText(uri, {
           fetchImpl: async () => {
@@ -48,6 +49,7 @@ describe('transient failures are not remembered', () => {
     let metadataCalls = 0
     const service = createItemImageService({
       readContract: erc721Chain,
+      readSolanaTokenUri: async () => null,
       fetchText: (uri) =>
         fetchMetadataText(uri, {
           fetchImpl: async () => {
@@ -68,6 +70,7 @@ describe('transient failures are not remembered', () => {
     let metadataCalls = 0
     const service = createItemImageService({
       readContract: erc721Chain,
+      readSolanaTokenUri: async () => null,
       fetchText: (uri) =>
         fetchMetadataText(uri, {
           fetchImpl: async () => {
