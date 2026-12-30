@@ -7,6 +7,8 @@ import {
   bsc as viemBSC,
   sepolia as viemSepolia,
   pulsechainV4 as viemPulsechainV4,
+  base as viemBase,
+  baseSepolia as viemBaseSepolia,
   type Chain,
 } from 'viem/chains'
 import { collect } from './args'
@@ -33,7 +35,7 @@ export default _.memoize(() => {
   //   message: '🔗 Initializing chain configurations...',
   //   phase: 'setup',
   // })
-  const { rpc1, rpc369, rpc56, rpc11155111, rpc943 } = collect()
+  const { rpc1, rpc369, rpc56, rpc11155111, rpc943, rpc8453, rpc84532 } = collect()
 
   // Log RPC configurations
   // log('RPC Configuration %o', {
@@ -98,6 +100,28 @@ export default _.memoize(() => {
     },
   } as Chain
 
+  const base = {
+    ...viemBase,
+    rpcUrls: {
+      ...viemBase.rpcUrls,
+      default: {
+        ...viemBase.rpcUrls.default,
+        http: resolveRpcUrls(rpc8453, process.env.RPC_8453, viemBase.rpcUrls.default.http),
+      },
+    },
+  } as Chain
+
+  const baseSepolia = {
+    ...viemBaseSepolia,
+    rpcUrls: {
+      ...viemBaseSepolia.rpcUrls,
+      default: {
+        ...viemBaseSepolia.rpcUrls.default,
+        http: resolveRpcUrls(rpc84532, process.env.RPC_84532, viemBaseSepolia.rpcUrls.default.http),
+      },
+    },
+  } as Chain
+
   // updateStatus({
   //   provider: 'system',
   //   message: '🔗 Chain configurations initialized',
@@ -110,5 +134,7 @@ export default _.memoize(() => {
     bsc,
     sepolia,
     pulsechainV4,
+    base,
+    baseSepolia,
   }
 })

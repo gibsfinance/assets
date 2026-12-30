@@ -35,6 +35,8 @@ A secret (a key, a token) must be set in the environment only. Never write a sec
 | `COINGECKO_TOP_TOKENS_INTERVAL_MS` | No | Gap between CoinGecko requests in milliseconds. The defaults depend on the plan: 12000 without a key, 700 for Demo, 150 for Pro. |
 | `SOLANA_RPC_URL` | No | The Solana JSON-RPC endpoint the `solana-metadata` collector reads mint accounts from. It may carry an API key in its path, so it is never written to a log. The default is `https://api.mainnet-beta.solana.com`, the public endpoint. A paid endpoint works by changing this value alone. An address that is not http or https falls back to the default. |
 | `SOLANA_RPC_INTERVAL_MS` | No | Gap between Solana JSON-RPC requests in milliseconds. The default is `250` (four a second), which stays under the public endpoint's limit. A paid endpoint with a higher limit can use a smaller gap. |
+| `RPC_8453` | No | Base (chain 8453) read endpoints, comma-separated, tried in order. Used by pin checks and the billing reads. The default is `https://mainnet.base.org`, the public endpoint. |
+| `RPC_84532` | No | Base Sepolia (chain 84532) read endpoints, comma-separated, tried in order. Used by pin checks and the billing reads on the test network. The default is `https://sepolia.base.org`, the public endpoint. |
 | `ETHERSCAN_API_KEY` | No | Etherscan API V2 key. A secret, environment only. Unset turns the Etherscan collector off. See [Etherscan collector](/self-hosting/etherscan-collector/) for its other settings. |
 | `IMAGE_MAX_AGE_HOURS` | No | How long a downloaded logo counts as fresh before the collector fetches it again, in hours (whole or fractional). The default is `168` (7 days). Lower it for fresher logos and slower runs. |
 | `REFRESH_SUBMODULES` | No | `true` makes the collector refresh its artwork repositories at the start of each run. The worker image sets it to `true`. The default is off, because on a development machine those directories may be repositories someone is working in. |
@@ -64,3 +66,40 @@ These values are whole numbers of at least one. A value that is not a whole numb
 | `IMAGE_BYTES_IN_DATABASE` | `true` | Whether new and refreshed images still keep their bytes in the `image.content` column as well as in the store. |
 
 Every store has more settings. They are listed with each store on [Image storage](/self-hosting/image-storage/). `IMAGE_BYTES_IN_DATABASE` is explained on [Moving between stores](/self-hosting/moving-between-stores/#image-bytes-in-the-database).
+
+## Item pictures
+
+These settings bound the stored pictures of NFT items (see [Item pictures](/api-reference/item-images/)). Each is read once at start-up. A value that is not a whole number of at least one falls back to its default.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ITEM_HOT_REQUEST_THRESHOLD` | 10 | An item is stored once it is requested more than this many times in the window |
+| `ITEM_HOT_WINDOW_MINUTES` | 60 | Length of the request-counting window, in minutes |
+| `ITEM_HOT_MAX_ITEMS` | 10000 | Most hot pictures kept; the least recently requested are evicted first |
+| `ITEM_HOT_MAX_BYTES` | 2147483648 (2 GB) | Most bytes the hot pictures hold together; eviction also runs on this bound. A picture over it is not stored as hot |
+| `ITEM_PINNED_MAX_ITEMS` | 1000000 | Most pinned pictures kept; past it a new pinned picture is served without being stored |
+
+A picture is 8 MB at most, so the item count alone does not bound the disk. Pinned pictures do not count against `ITEM_HOT_MAX_BYTES`.
+
+### Followed contracts
+
+`ITEM_FOLLOWED_CONTRACTS` names contracts this instance pins and keeps current, with no account and no command. Each entry is `<chainId>:<address>`, and entries are separated by commas. The `eip155-` prefix on the chain is also accepted. An entry that does not match stops start-up with one line that names the setting and the entry.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ITEM_FOLLOWED_CONTRACTS` | none | Contracts to pin and keep current, for example `1:0xBd3531dA5CF5857e7CfAA92426877b022e612cf8` |
+| `ITEM_FOLLOW_PREWARM_PER_PASS` | 500 | Most pictures fetched per collection pass |
+| `ITEM_FOLLOW_PREWARM_SECONDS` | 300 | Wall-clock limit of the prewarm step per collection pass, checked before each picture |
+
+```
+ITEM_FOLLOWED_CONTRACTS=1:0xBd3531dA5CF5857e7CfAA92426877b022e612cf8
+ITEM_FOLLOW_PREWARM_PER_PASS=500
+ITEM_FOLLOW_PREWARM_SECONDS=300
+```
+
+Each collection pass does two things, in this order:
+
+- Reconcile runs after the invalidation pass. It pins each new contract with the item standard its chain reports, and it removes the pin of a contract you took off the list. It never touches a pin an account or a manual pin made.
+- Prewarm runs last, after publishing. It stores up to `ITEM_FOLLOW_PREWARM_PER_PASS` pictures that are not stored yet, and it resumes where the last pass stopped. A contract stops after five unavailable answers in a row, and the whole step stops at `ITEM_FOLLOW_PREWARM_SECONDS`.
+
+The list wins over manual changes. A manual unpin of a configured contract is added back on the next pass. To stop following a contract, remove it from `ITEM_FOLLOWED_CONTRACTS`. If an account pins a contract that the list already pins, the account gets 409 already pinned, as it does for any pinned contract.

@@ -1,0 +1,1 @@
+ALTER TABLE "item_pinned_contract" ADD COLUMN "name" text;

@@ -4,7 +4,7 @@ import { pulsechainV4 as viemPulsechainV4 } from 'viem/chains'
 const collect = vi.fn()
 vi.mock('./args', () => ({ collect: () => collect() }))
 
-const RPC_ENV_KEYS = ['RPC_56', 'RPC_11155111', 'RPC_943'] as const
+const RPC_ENV_KEYS = ['RPC_56', 'RPC_11155111', 'RPC_943', 'RPC_8453', 'RPC_84532'] as const
 const originalEnv: Record<string, string | undefined> = {}
 
 describe('chains (default export)', () => {
@@ -51,6 +51,8 @@ describe('chains (default export)', () => {
       // pulsechainV4: args empty AND env var unset, so it must fall through to
       // viem's own bundled default rather than an empty rpc list.
       rpc943: [],
+      rpc8453: [],
+      rpc84532: [],
     })
     process.env.RPC_56 = 'https://bsc-env-should-be-ignored.example'
     process.env.RPC_11155111 = 'https://sepolia-env-a.example,https://sepolia-env-b.example'
@@ -73,7 +75,7 @@ describe('chains (default export)', () => {
   })
 
   it('memoizes so the CLI/env configuration is only read once per process', async () => {
-    collect.mockReturnValue({ rpc1: [], rpc369: [], rpc56: [], rpc11155111: [], rpc943: [] })
+    collect.mockReturnValue({ rpc1: [], rpc369: [], rpc56: [], rpc11155111: [], rpc943: [], rpc8453: [], rpc84532: [] })
 
     const buildChains = (await import('./chains')).default
     const first = buildChains()
@@ -81,5 +83,27 @@ describe('chains (default export)', () => {
 
     expect(second).toBe(first)
     expect(collect).toHaveBeenCalledTimes(1)
+  })
+  it('resolves base and base sepolia from CLI args, then the env var, then the public endpoint', async () => {
+    collect.mockReturnValue({
+      rpc1: [],
+      rpc369: [],
+      rpc56: [],
+      rpc11155111: [],
+      rpc943: [],
+      rpc8453: [],
+      rpc84532: ['https://base-sepolia-cli.example'],
+    })
+    process.env.RPC_8453 = 'https://base-env-a.example,https://base-env-b.example'
+    const chains = (await import('./chains')).default()
+    expect(chains.base.rpcUrls.default.http).toEqual(['https://base-env-a.example', 'https://base-env-b.example'])
+    expect(chains.baseSepolia.rpcUrls.default.http).toEqual(['https://base-sepolia-cli.example'])
+  })
+
+  it('falls back to the public Base endpoints when nothing is set', async () => {
+    collect.mockReturnValue({ rpc1: [], rpc369: [], rpc56: [], rpc11155111: [], rpc943: [], rpc8453: [], rpc84532: [] })
+    const chains = (await import('./chains')).default()
+    expect(chains.base.rpcUrls.default.http).toEqual(['https://mainnet.base.org'])
+    expect(chains.baseSepolia.rpcUrls.default.http).toEqual(['https://sepolia.base.org'])
   })
 })

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { palettePngClaiming } from './__testing__/oversized-png'
 import { ImageRejectedError, SvgRejectedError, sanitizeImage, decodeCharacterReferences, isScriptUri } from './sanitize'
-import { MAX_INPUT_PIXELS } from './untrusted-input'
+import { MAX_ANIMATED_INPUT_PIXELS, MAX_INPUT_PIXELS } from './untrusted-input'
 
 /** A real one-pixel PNG, so an embedded picture's header can be read. */
 const ONE_PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
@@ -238,6 +238,24 @@ describe('sanitizeImage', () => {
         expect(data[pixelOfFrame(1) + 2]).toBeGreaterThan(200) // blue
       })
 
+      it('keeps an animation whose frames fit each but whose total is over the single-image cap (Pandora #1 shape)', async () => {
+        // Two 3600 by 3600 frames: 12.96 million pixels each, 25.92 million in all, over MAX_INPUT_PIXELS. The
+        // frames are stacked as raw RGB, so the total is the whole animation.
+        const sharp = (await import('sharp')).default
+        const frame = (color: string) =>
+          sharp({ create: { width: 3600, height: 3600, channels: 3, background: color } })
+            .raw()
+            .toBuffer()
+        const stacked = Buffer.concat([await frame('#ff0000'), await frame('#0000ff')])
+        const image = await sharp(stacked, {
+          raw: { width: 3600, height: 7200, channels: 3, pageHeight: 3600 } as never,
+        })
+          .toFormat('gif', { loop: 0 } as never)
+          .toBuffer()
+        expect(3600 * 3600 * 2).toBeGreaterThan(MAX_INPUT_PIXELS)
+        expect(await pagesOf(await sanitizeImage(image, '.gif'))).toBe(2)
+      })
+
       it('does not turn a still gif or webp into an animation', async () => {
         const sharp = (await import('sharp')).default
         const still = await sharp({ create: { width: 4, height: 4, channels: 4, background: '#00ff00' } })
@@ -366,5 +384,10 @@ describe('the pixel cap on images from outside (fifth round, decode cost)', () =
 
   it('states the cap as about 5000 by 5000 pixels', () => {
     expect(MAX_INPUT_PIXELS).toBe(25_000_000)
+  })
+
+  it('caps an animation at its total, above the single-image cap but not without bound', () => {
+    expect(MAX_ANIMATED_INPUT_PIXELS).toBe(32_000_000)
+    expect(MAX_ANIMATED_INPUT_PIXELS).toBeGreaterThan(27_000_000)
   })
 })

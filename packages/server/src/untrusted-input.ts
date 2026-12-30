@@ -18,6 +18,17 @@ export const MAX_INPUT_PIXELS = 25_000_000
 /** The sharp options for bytes from outside. Spread them into `sharp(bytes, options)`. */
 export const UNTRUSTED_INPUT = { limitInputPixels: MAX_INPUT_PIXELS } as const
 
+/**
+ * The most pixels an animated image from outside may hold across all its frames. sharp checks the whole animation
+ * against its limit, so a 27-frame 1000 by 1000 GIF (27 million pixels, Pandora #1) is refused under
+ * `MAX_INPUT_PIXELS`. Each frame is still held to that cap on its own. 32 million is about 128 MB decoded at four
+ * bytes a pixel.
+ */
+export const MAX_ANIMATED_INPUT_PIXELS = 32_000_000
+
+/** The sharp options for animated bytes from outside, once each frame has passed `UNTRUSTED_INPUT`. */
+export const UNTRUSTED_ANIMATED_INPUT = { limitInputPixels: MAX_ANIMATED_INPUT_PIXELS } as const
+
 /** sharp's message when an input states more pixels than `limitInputPixels` allows. */
 const PIXEL_LIMIT_MESSAGE = /exceeds pixel limit/i
 

@@ -1,3 +1,4 @@
+import { getItemImage } from './item-handlers'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Mock heavy transitive dependencies before importing handlers
@@ -2221,5 +2222,60 @@ describe('image handlers', () => {
       await expect(handler(req, res, vi.fn())).rejects.toThrow(/chainId/)
       expect(db.applyOrder).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('getImage collection fallback', () => {
+  it('does not answer with the fallback when a restricting filter is named', async () => {
+    vi.mocked(getDefaultListOrderId).mockReturnValue(null)
+    vi.mocked(getDrizzle).mockReturnValue(makeDrizzleChain([]) as any)
+    const fallback = vi.fn()
+    const handler = getImage(false, fallback)
+    const req = mockRequest({ params: { chainId: '1', address: TEST_ADDRESS }, query: { license: 'MIT' } })
+    await expect(handler(req, mockResponse(), vi.fn())).rejects.toThrow()
+    expect(fallback).not.toHaveBeenCalled()
+  })
+
+  it('answers with the fallback when no restricting filter is named', async () => {
+    vi.mocked(getDefaultListOrderId).mockReturnValue(null)
+    vi.mocked(getDrizzle).mockReturnValue(makeDrizzleChain([]) as any)
+    const fallback = vi.fn()
+    const handler = getImage(false, fallback)
+    const req = mockRequest({ params: { chainId: '1', address: TEST_ADDRESS }, query: {} })
+    await handler(req, mockResponse(), vi.fn())
+    expect(fallback).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers 404 when the fallback passes the request on, instead of reaching the next route', async () => {
+    vi.mocked(getDefaultListOrderId).mockReturnValue(null)
+    vi.mocked(getDrizzle).mockReturnValue(makeDrizzleChain([]) as any)
+    // The real collection fallback: a non-EVM chain is not its route, so it passes the request on.
+    const handler = getImage(false, getItemImage)
+    const outer = vi.fn()
+    const req = mockRequest({ params: { chainId: 'solana-501', address: TEST_ADDRESS }, query: {} })
+    await handler(req, mockResponse(), outer)
+    expect(outer).toHaveBeenCalledTimes(1)
+    expect(outer.mock.calls[0][0]).toMatchObject({ status: 404 })
+  })
+
+  it('serves the token logo, not the fallback, when the lookup finds one', async () => {
+    const img = makeImage({ ext: '.png' })
+    vi.mocked(getDefaultListOrderId).mockReturnValue(null)
+    const chain = makeDrizzleChain([
+      {
+        provider: { key: 'test' },
+        list: { listId: '1' },
+        list_token: { tokenId: '1' },
+        token: { networkId: 'eip155:1' },
+        image: img,
+      },
+    ])
+    vi.mocked(getDrizzle).mockReturnValue(chain as any)
+    vi.mocked(maybeResize).mockResolvedValue(false as any)
+    const fallback = vi.fn()
+    const handler = getImage(false, fallback)
+    const req = mockRequest({ params: { chainId: '1', address: TEST_ADDRESS }, query: {} })
+    await handler(req, mockResponse(), vi.fn())
+    expect(fallback).not.toHaveBeenCalled()
   })
 })

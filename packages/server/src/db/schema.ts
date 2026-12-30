@@ -862,3 +862,205 @@ export const collectPass = pgTable(
   },
   (table) => [index('collect_pass_ended_at_index').on(table.endedAt)],
 )
+
+/**
+ * A signed-in wallet. The primary key is the lower-case wallet address, so an account is the wallet and
+ * nothing else (no email, no password). See `billing/sign-in.ts`.
+ */
+export const account = pgTable('account', {
+  walletAddress: text('wallet_address').primaryKey().notNull(),
+  createdAt: timestamp('created_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+  /** When the balance last went to zero or below and has stayed there. Null while the balance is positive. */
+  graceStartedAt: timestamp('grace_started_at', { precision: 3, withTimezone: true, mode: 'date' }),
+})
+
+/**
+ * One row per signed-in browser. Only the SHA-256 of the session token is stored, so a copy of this
+ * table cannot be replayed as a cookie.
+ */
+export const accountSession = pgTable(
+  'account_session',
+  {
+    tokenHash: text('token_hash').primaryKey().notNull(),
+    walletAddress: text('wallet_address')
+      .notNull()
+      .references(() => account.walletAddress, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { precision: 3, withTimezone: true, mode: 'date' }).notNull(),
+    createdAt: timestamp('created_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+  },
+  (table) => [index('account_session_wallet_address_index').on(table.walletAddress)],
+)
+
+/**
+ * A one-time sign-in nonce. Consuming it is a single DELETE that returns the row, so a signed message
+ * can be accepted once even when two requests race.
+ */
+export const signInNonce = pgTable(
+  'sign_in_nonce',
+  {
+    nonce: text().primaryKey().notNull(),
+    expiresAt: timestamp('expires_at', { precision: 3, withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [index('sign_in_nonce_expires_at_index').on(table.expiresAt)],
+)
+
+/**
+ * Append-only credit ledger. Amounts are whole micro-dollars (1,000,000 is one dollar). Rows are only
+ * inserted. A top-up carries its chain and transaction hash, and the unique pair means one payment
+ * can credit an account once.
+ */
+export const creditLedger = pgTable(
+  'credit_ledger',
+  {
+    id: bigint({ mode: 'number' }).generatedAlwaysAsIdentity().primaryKey(),
+    walletAddress: text('wallet_address')
+      .notNull()
+      .references(() => account.walletAddress),
+    amountMicroDollars: bigint('amount_micro_dollars', { mode: 'number' }).notNull(),
+    kind: text().notNull(),
+    chain: text(),
+    transactionHash: text('transaction_hash'),
+    createdAt: timestamp('created_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique('credit_ledger_chain_transaction_hash_key').on(table.chain, table.transactionHash),
+    index('credit_ledger_wallet_address_index').on(table.walletAddress),
+  ],
+)
+
+/**
+ * A stored item picture: the sanitized bytes of one token's picture, kept in the image store under `sha256`.
+ * `token_number` is the decimal text of the token number, so every uint256 fits. `reason` is `hot` (requested
+ * often; the least recently requested go first when hot storage is full) or `pinned` (the contract is pinned;
+ * never evicted). `contract` is lowercase.
+ */
+export const itemImage = pgTable(
+  'item_image',
+  {
+    chainId: integer('chain_id').notNull(),
+    contract: text().notNull(),
+    tokenNumber: text('token_number').notNull(),
+    sha256: text().notNull(),
+    byteSize: bigint('byte_size', { mode: 'number' }).notNull(),
+    contentType: text('content_type').notNull(),
+    storedAt: timestamp('stored_at', { precision: 3, withTimezone: true, mode: 'date' })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+    lastRequestedAt: timestamp('last_requested_at', { precision: 3, withTimezone: true, mode: 'date' })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+    reason: text().$type<'hot' | 'pinned'>().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.chainId, table.contract, table.tokenNumber] }),
+    index('item_image_sha256_index').on(table.sha256),
+    index('item_image_eviction_index').on(table.reason, table.lastRequestedAt),
+  ],
+)
+
+/**
+ * One paid authorisation, from verification until its credit is written. `status` moves from `pending`
+ * (recorded before settlement, not known to have settled) to `settled` (the transaction hash is stored) to
+ * `credited` (the ledger row is written in the same transaction). `expired` marks an authorisation the chain
+ * never used. The unique key is the authorisation itself, so one payment is recorded once.
+ */
+export const pendingCredit = pgTable(
+  'pending_credit',
+  {
+    id: bigint({ mode: 'number' }).generatedAlwaysAsIdentity().primaryKey(),
+    chain: text().notNull(),
+    asset: text().notNull(),
+    payer: text().notNull(),
+    nonce: text().notNull(),
+    walletAddress: text('wallet_address')
+      .notNull()
+      .references(() => account.walletAddress),
+    amountMicroDollars: bigint('amount_micro_dollars', { mode: 'number' }).notNull(),
+    status: text().notNull(),
+    transactionHash: text('transaction_hash'),
+    createdAt: timestamp('created_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { precision: 3, withTimezone: true, mode: 'date' }).defaultNow().notNull(),
+  },
+  (table) => [unique('pending_credit_authorization_key').on(table.chain, table.asset, table.payer, table.nonce)],
+)
+
+/** Daily usage per account, written by the daily charge job (a later phase). */
+export const usageDaily = pgTable(
+  'usage_daily',
+  {
+    walletAddress: text('wallet_address')
+      .notNull()
+      .references(() => account.walletAddress),
+    day: text().notNull(),
+    contractsPinned: integer('contracts_pinned').default(0).notNull(),
+    itemsStored: bigint('items_stored', { mode: 'number' }).default(0).notNull(),
+    bytesStored: bigint('bytes_stored', { mode: 'number' }).default(0).notNull(),
+    amountChargedMicroDollars: bigint('amount_charged_micro_dollars', { mode: 'number' }).default(0).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.walletAddress, table.day] })],
+)
+
+/**
+ * One pinned contract's charge for one UTC day. The key is the account, the contract and the day, so a contract is
+ * charged at most once a day, whether its first day was charged when it was pinned or by the daily run.
+ */
+export const pinDailyCharge = pgTable(
+  'pin_daily_charge',
+  {
+    walletAddress: text('wallet_address')
+      .notNull()
+      .references(() => account.walletAddress),
+    chainId: integer('chain_id').notNull(),
+    contract: text().notNull(),
+    day: text().notNull(),
+    amountChargedMicroDollars: bigint('amount_charged_micro_dollars', { mode: 'number' }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.walletAddress, table.chainId, table.contract, table.day] })],
+)
+
+/**
+ * A contract whose items are stored on their first request and never evicted. `owner_id` is empty until billing
+ * has accounts to name; it has no foreign key yet.
+ */
+export const itemPinnedContract = pgTable(
+  'item_pinned_contract',
+  {
+    chainId: integer('chain_id').notNull(),
+    contract: text().notNull(),
+    pinnedAt: timestamp('pinned_at', { precision: 3, withTimezone: true, mode: 'date' })
+      .default(sql`CURRENT_TIMESTAMP`)
+      .notNull(),
+    ownerId: text('owner_id'),
+    note: text(),
+    /** The item standard detected when an account pinned the contract (`erc721`, ...). Null for owner pins. */
+    standard: text(),
+    /** The contract's name() when it was pinned: trimmed, at most 128 characters. Null when it has none, or for a pin made before this column. */
+    name: text(),
+    /** True when `ITEM_FOLLOWED_CONTRACTS` made this pin. Reconcile removes only these; a manual pin clears it. */
+    fromConfiguration: boolean('from_configuration').default(false).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.chainId, table.contract] })],
+)
+
+/**
+ * How far prewarming has read a followed contract's token list. `cursor` is the next index into the list, so a pass
+ * that runs out of budget resumes there. The list itself is chosen again each pass.
+ */
+export const itemFollowProgress = pgTable(
+  'item_follow_progress',
+  {
+    chainId: integer('chain_id').notNull(),
+    contract: text().notNull(),
+    cursor: text().default('0').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.chainId, table.contract] })],
+)
+
+/**
+ * How far each chain's item invalidation has read its event logs. A chain with no row starts at the head on its
+ * first pass, so no history is scanned.
+ */
+export const itemEventProgress = pgTable('item_event_progress', {
+  chainId: integer('chain_id').primaryKey().notNull(),
+  lastCheckedBlock: bigint('last_checked_block', { mode: 'number' }).notNull(),
+})

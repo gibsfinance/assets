@@ -10,3 +10,4 @@ coverage
 dist
 dist-ssr
 storybook-static
+e2e/billing/test-results/

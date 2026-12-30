@@ -452,11 +452,15 @@ const artworkPath = async (file: string): Promise<string> => {
   throw new Error('outside the artwork directories')
 }
 
+/** Longest wait for one logo download, unless a collector asks for more. */
+export const IMAGE_FETCH_TIMEOUT_MILLISECONDS = 3_000
+
 export const fetchImage = async (
   url: string | Buffer,
   signal: AbortSignal | null | undefined,
   providerKey: string | null = null,
   address?: string,
+  timeoutMilliseconds: number = IMAGE_FETCH_TIMEOUT_MILLISECONDS,
 ) => {
   if (Buffer.isBuffer(url)) {
     return url
@@ -488,7 +492,7 @@ export const fetchImage = async (
         return null
       })
   }
-  const timeoutSignal = AbortSignal.timeout(3_000)
+  const timeoutSignal = AbortSignal.timeout(timeoutMilliseconds)
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
   return await fetch(url, { signal: combinedSignal })
     .then(imageResponseToBuffer)
@@ -1398,6 +1402,8 @@ export const fetchImageAndStoreForToken = async (
     listLicense: string | null
     signal?: AbortSignal
     maxImageAge?: number
+    /** Longest wait for the logo download. A collector with no deadline may raise it. */
+    imageTimeoutMilliseconds?: number
   },
   tx?: DrizzleTx,
 ): Promise<{
@@ -1416,6 +1422,7 @@ export const fetchImageAndStoreForToken = async (
     signal,
     listTokenOrderId,
     maxImageAge = defaultImageMaxAge,
+    imageTimeoutMilliseconds = IMAGE_FETCH_TIMEOUT_MILLISECONDS,
   } = inputs
   if (!listId) {
     throw new Error('listId is required')
@@ -1550,7 +1557,7 @@ export const fetchImageAndStoreForToken = async (
     if (_.isString(uri) && isLinkOnlyHost(originalUri)) {
       img = await insertLinkOnlyImage({ providerKey, originalUri, listId }, tx)
     } else {
-      const image = await fetchImage(uri, signal, providerKey, token.providedId)
+      const image = await fetchImage(uri, signal, providerKey, token.providedId, imageTimeoutMilliseconds)
       if (!image) {
         // Deliberate: a failed image fetch records the miss but still stores the token
         // (image-less) below — list endpoints filter imageless tokens server-side, and

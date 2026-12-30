@@ -133,6 +133,17 @@ falls back to the default.
 | `DOCS_HOSTNAMES` | empty (off) | comma-separated host names that get the documentation site instead of the application (see "Documentation Site") |
 | `SOLANA_RPC_URL` | `https://api.mainnet-beta.solana.com` | `solana-metadata`: JSON-RPC address that reads mint accounts; may carry a key, so never logged; an address that is not http or https falls back to the default |
 | `SOLANA_RPC_INTERVAL_MS` | `250` | `solana-metadata`: gap between JSON-RPC requests, in milliseconds |
+| `RPC_8453` | `https://mainnet.base.org` | Base (chain 8453) read endpoints, comma-separated, tried in order. Used by pin checks and the billing reads |
+| `RPC_84532` | `https://sepolia.base.org` | Base Sepolia (chain 84532) read endpoints, comma-separated, tried in order. Used by pin checks and the billing reads on the test network |
+| `ITEM_FOLLOWED_CONTRACTS` | none | Contracts pinned and kept current without an account: `<chainId>:<address>`, comma-separated. A bad entry stops start-up with one line (`item-image/follow-config.ts`) |
+| `ITEM_FOLLOW_PREWARM_PER_PASS` | 500 | `item-image`: most item pictures fetched per collection pass by the follow prewarm |
+| `ITEM_FOLLOW_PREWARM_SECONDS` | 300 | `item-image`: wall-clock limit of the prewarm step per collection pass, checked before each picture |
+| `BILLING_PAY_TO` | unset (billing off) | billing: EVM address that receives top-ups; setting it turns billing on (`billing/settings.ts`) |
+| `BILLING_NETWORK` | `base-sepolia` | billing: `base-sepolia`, `base`, `ethereum`, `polygon`, `arbitrum`, `world-sepolia`, `world` or `monad` (name or CAIP-2 id; USD Coin, EIP-3009); PulseChain and BNB Chain refused for now; any other value stops start-up |
+| `BILLING_FACILITATOR_URL` | `https://x402.org/facilitator` on `base-sepolia`, none elsewhere | billing: x402 facilitator; required on every other network when billing is on (examples: `https://facilitator-testnet.valve.city`, `https://facilitator.valve.city`) |
+| `BILLING_FACILITATOR_KEY` | none (secret) | billing: bearer value sent to the facilitator on `/supported`, `/verify` and `/settle`; environment only, never logged |
+| `BILLING_RPC_URL` | none | billing: chain address for `start:billing apply`, which reads whether an authorisation was used |
+| `BILLING_DOLLARS_PER_CREDIT`, `BILLING_SLOT_MONTHLY_DOLLARS`, `BILLING_SLOT_ITEM_CAP`, `BILLING_SLOT_BYTE_CAP` | `1`, `10`, `10000`, `1073741824` | billing: PLACEHOLDER prices and caps until the owner sets them; nothing charges from them yet |
 
 Every setting except a secret can instead be written in the `IMAGE_STORE` JSON; a secret is read from the environment
 only and the JSON form refuses it. The docs site page `packages/docs/src/content/docs/self-hosting/` has the full reference with examples.
@@ -660,9 +671,13 @@ Components import from these — do not re-inline logic that's been extracted.
 
 ## CI
 
-Workflow: `.github/workflows/test.yml` — 9 job definitions (lint, typecheck, build, docs, unit-test,
-vitest, coverage, browser-test, integration-test). `vitest` and `coverage` are matrices over the
-six workspaces and `typecheck` is a matrix over two configurations, so a run reports 20 jobs.
+Workflow: `.github/workflows/test.yml` — 10 job definitions (lint, typecheck, build, docs, unit-test,
+vitest, coverage, browser-test, billing-journey, integration-test). `vitest` and `coverage` are matrices over the
+six workspaces and `typecheck` is a matrix over two configurations, so a run reports 21 jobs.
+`billing-journey` runs `yarn workspace ui run test:billing-journey` on the runner: Postgres 16 in a Docker container
+on 127.0.0.1:54335, the server, a chain stub and a fake facilitator, with the interface dev server started by
+Playwright. It is independent of staging. When it fails, the job uploads `billing-journey-failure` (screenshots and
+the Playwright HTML report, kept 14 days).
 `coverage` fails independently of `vitest`: every test can pass while a threshold breach turns
 the run red.
 
@@ -778,3 +793,24 @@ an order that learns from the answers (`packages/utils/src/gateway-score.ts`, th
   the skipping.
 - **Tests.** Scoring is pure and tested without timers or a database. The fetch tests pass their own store with a fake
   clock. `db/gateway-scores.ts` maps rows and runs the two queries through the drizzle harness.
+
+## Billing
+
+Account credit bought with x402 payments. Operator guide: `packages/docs/src/content/docs/self-hosting/billing.md`; API
+guide: `packages/docs/src/content/docs/api-reference/account-and-billing.md`.
+- **Code.** `billing/` (settings, sign-in, top-up, the store and its Postgres adapter, pending-credit writes) and
+  `server/account` and `server/billing` (the routes). `bin/billing.ts` is the operator command (`start:billing list|apply`).
+- **Off by default.** `BILLING_PAY_TO` unset: the sign-in routes work and `/billing/top-up` answers 503.
+- **Order matters.** A payment is written as `pending` before it settles, and a settled payment is credited in its own
+  step. A crash between the two leaves a row that `start:billing apply` resolves. Never credit before the row is settled.
+- **Tests.** The Postgres adapter runs only when `BILLING_TEST_DATABASE_URL` is set, and then applies every migration
+  first (`billing/postgres-store.database.test.ts`). Without it the suite skips those tests.
+- **Later.** Smart-account wallets are not recognised yet; prices and caps are placeholders; the daily slot charge is not built.
+
+## NFT item images
+- Route: `GET /image/:chainId/:address/:tokenNumber` (`server/image/item-handlers.ts`); the collection picture is `GET /image/:chainId/:address`. Logic is in `src/item-image/`. Standards, data documents and the caching rules are on the docs page `api-reference/item-images`.
+- Storage: `item-store.ts` keeps hot pictures (bounded by `ITEM_HOT_MAX_ITEMS` and `ITEM_HOT_MAX_BYTES`, least recently requested evicted first) and pinned contracts (never evicted). `last_requested_at` is written at most once per `ITEM_TOUCH_INTERVAL_MS`, so eviction order is exact to that window.
+- Invalidation: `invalidation-pass.ts`, run by `bin/collect.ts` after collection, reads ERC-4906 and ERC-1155 `URI` logs for stored contracts from `item_event_progress` (migration 0033). It never fails the pass. Event decoding is pure in `invalidation-events.ts`.
+- ERC-404 is detected only when `decimals()` and token 1 (`ownerOf` or `tokenURI`) both answer; `decimals()` alone also matches an ERC-20.
+- Animated rasters: sharp counts all frames against its limit, so animated GIF and WebP read their frame size first and then decode under `MAX_ANIMATED_INPUT_PIXELS` (32 million), while each frame keeps `MAX_INPUT_PIXELS`.
+- Followed contracts (`ITEM_FOLLOWED_CONTRACTS`, `follow-config.ts`, `follow.ts`, `follow-pass.ts`): reconcile runs after invalidation in `bin/collect.ts` and pins each configured contract with `from_configuration` set (migration 0037). It removes only those configuration pins that are no longer listed, and it never touches an account or manual pin. Prewarm runs last, after publishing: it walks each contract's token list from a cursor in `item_follow_progress`, within `ITEM_FOLLOW_PREWARM_PER_PASS` pictures and `ITEM_FOLLOW_PREWARM_SECONDS`, and stops a contract after five `unavailable` answers in a row. The list wins: a manual unpin of a configured contract is re-added next pass. Operator view: `start:item-store list` shows the source of each pin.

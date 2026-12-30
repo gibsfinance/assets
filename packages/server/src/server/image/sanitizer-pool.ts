@@ -462,3 +462,24 @@ export function createSanitizerPool({
     },
   }
 }
+
+/**
+ * Sanitize bytes already in hand, such as a picture embedded in token metadata. It holds a place and runs under the
+ * same budget as a downloaded file. When no place is free, the job is shed at once, as a download would be.
+ *
+ * @param runner The runner to use.
+ * @param request The bytes and the extension they are checked under.
+ * @returns How the attempt ended. `unavailable` when no place is free.
+ */
+export async function sanitizeWithPlace(
+  runner: SanitizerRunner,
+  request: { bytes: Buffer; ext: string },
+): Promise<SanitizeAttempt> {
+  const place = runner.reserve()
+  if (!place) return { status: 'unavailable', message: 'sanitizer queue is full' }
+  try {
+    return await runner.run(request, () => true)
+  } finally {
+    place.release()
+  }
+}

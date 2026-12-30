@@ -58,6 +58,8 @@ export const collect = _.memoize(() => {
     rpc56: rpc('bsc'),
     rpc11155111: rpc('sepolia', 'https://ethereum-sepolia-rpc.publicnode.com'),
     rpc943: rpc('pulsechainv4', 'https://rpc.v4.testnet.pulsechain.com'),
+    rpc8453: rpc('base'),
+    rpc84532: rpc('base-sepolia'),
   })
 
   // because of the circular dependency, this is how this is currently done
@@ -86,6 +88,8 @@ export const collect = _.memoize(() => {
     rpc56: argv.rpc56,
     rpc11155111: argv.rpc11155111,
     rpc943: argv.rpc943,
+    rpc8453: argv.rpc8453,
+    rpc84532: argv.rpc84532,
   }
 })
 

@@ -333,6 +333,7 @@ export const openapi = {
     { name: 'Networks & Stats', description: 'Supported networks and per-chain token counts.' },
     { name: 'Submissions', description: 'Community list and image submissions.' },
     { name: 'Service', description: 'Health, this definition, and integration plumbing.' },
+    { name: 'Account', description: 'Wallet sign-in, the session, and the credit ledger.' },
   ],
   paths: {
     '/health': {
@@ -700,6 +701,214 @@ export const openapi = {
         },
       },
     },
+    '/account/nonce': {
+      get: {
+        tags: ['Account'],
+        summary: 'Sign-in nonce',
+        description:
+          'Issues a one-time nonce for a Sign-In with Ethereum message (EIP-4361). The message must name the returned domain and chain, and must be signed before the nonce expires (five minutes). The nonce works once.',
+        'x-example': '/account/nonce',
+        responses: {
+          '200': { description: 'The nonce, its expiry time, and the domain and chain id the message must name.' },
+        },
+      },
+    },
+    '/account/sign-in': {
+      post: {
+        tags: ['Account'],
+        summary: 'Sign in with a wallet',
+        description:
+          'Checks a signed message and sets an HttpOnly, Secure, SameSite=Lax session cookie. The account is created on first sign-in. A refused message is 401 and says nothing about why.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['message', 'signature'],
+                properties: { message: { type: 'string' }, signature: { type: 'string' } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Signed in. The session cookie is set.' },
+          '400': { description: 'The message or the signature is missing.' },
+          '401': {
+            description:
+              'The message was refused: replayed, expired, for another host or chain, or not signed by its address.',
+          },
+        },
+      },
+    },
+    '/account/session': {
+      get: {
+        tags: ['Account'],
+        summary: 'Current session',
+        description: 'The wallet address of the signed-in session, from the session cookie.',
+        'x-example': '/account/session',
+        responses: {
+          '200': { description: 'The signed-in wallet address.' },
+          '401': { description: 'No valid session.' },
+        },
+      },
+    },
+    '/account/sign-out': {
+      post: {
+        tags: ['Account'],
+        summary: 'Sign out',
+        description: 'Deletes the session and clears the session cookie.',
+        responses: {
+          '200': { description: 'Signed out. The cookie is cleared.' },
+        },
+      },
+    },
+    '/account/ledger': {
+      get: {
+        tags: ['Account'],
+        summary: 'Credit ledger',
+        'x-example': '/account/ledger',
+        description:
+          "The signed-in account's credit balance (micro-dollars) and its ledger rows, newest first. Rows are only ever added.",
+        responses: {
+          '200': { description: 'The balance and the ledger rows.' },
+          '401': { description: 'No valid session.' },
+        },
+      },
+    },
+    '/billing/status': {
+      get: {
+        tags: ['Account'],
+        summary: 'Billing settings and prices',
+        'x-example': '/billing/status',
+        description:
+          'Public. Whether top-ups are on, the payment network, the price of one credit in dollars, the monthly price of one pinned contract slot, and the slot caps on stored items and bytes. Prices are placeholders until the owner sets them.',
+        responses: {
+          '200': { description: 'The billing settings the dashboard shows.' },
+        },
+      },
+    },
+    '/account/pins': {
+      get: {
+        tags: ['Account'],
+        summary: 'Pinned contracts of the signed-in account',
+        'x-example': '/account/pins',
+        description:
+          "The contracts this account pinned, with what each stores now and its daily cost in micro-dollars. Only the signed-in account sees its pins. name is the contract's name() read when it was pinned, or null when it had none or the chain could not answer then. Listing makes no chain call. lastInvalidatedAt is null until invalidation exists.",
+        responses: {
+          '200': { description: 'The pins.' },
+          '401': { description: 'No valid session.' },
+        },
+      },
+      post: {
+        tags: ['Account'],
+        summary: 'Pin a token contract',
+        'x-example': '/account/pins',
+        description:
+          'Pins a contract for the signed-in account, so its item images are stored and served at once. The contract must have an item standard (ERC-721, ERC-1155, and so on). Pinning spends credit and never asks for a payment: the account needs credit for at least one day. A contract already pinned by anyone answers 409. Requests are limited to 10 a minute per account.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { type: 'object', properties: { chainId: { type: 'integer' }, address: { type: 'string' } } },
+            },
+          },
+        },
+        responses: {
+          '201': { description: 'The pin.' },
+          '400': { description: 'The chain id or address is not acceptable, or the chain is not configured.' },
+          '401': { description: 'No valid session.' },
+          '409': {
+            description:
+              'Already pinned (already-pinned), or the balance covers less than one day (insufficient-credit).',
+          },
+          '422': { description: 'The contract has no item standard (not-a-token-contract).' },
+          '429': { description: 'Too many pin requests this minute. Retry-After is 60.' },
+          '503': { description: 'The chain could not be read. Nothing was pinned.' },
+        },
+      },
+    },
+    '/account/pins/preview': {
+      get: {
+        tags: ['Account'],
+        summary: 'Preview a pin before it is made',
+        'x-example': '/account/pins/preview?chainId=1&address=0x0000000000000000000000000000000000000000',
+        description:
+          'The item standard the contract follows (null when none), its name (null when it has none or the chain cannot answer) and the daily cost of a pin. Nothing is pinned.',
+        parameters: [
+          { name: 'chainId', in: 'query', required: true, schema: { type: 'integer' } },
+          { name: 'address', in: 'query', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': { description: 'The standard and the daily cost.' },
+          '400': { description: 'The chain id or address is not acceptable, or the chain is not configured.' },
+          '401': { description: 'No valid session.' },
+          '503': { description: 'The chain could not be read.' },
+        },
+      },
+    },
+    '/account/pins/{chainId}/{address}': {
+      delete: {
+        tags: ['Account'],
+        summary: 'Unpin a contract',
+        'x-example': '/account/pins/eip155-1/0x0000000000000000000000000000000000000000',
+        description:
+          "Removes the signed-in account's own pin. Its stored items become hot, so the hot rule applies to them. A contract the owner pinned by hand is not found here.",
+        parameters: [
+          { name: 'chainId', in: 'path', required: true, schema: { type: 'integer' } },
+          { name: 'address', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          '204': { description: 'Unpinned.' },
+          '400': { description: 'The chain id or address is not acceptable.' },
+          '401': { description: 'No valid session.' },
+          '404': { description: 'This account does not own a pin on that contract.' },
+        },
+      },
+    },
+    '/account/usage': {
+      get: {
+        tags: ['Account'],
+        summary: 'Daily usage and balance',
+        'x-example': '/account/usage?days=30',
+        description:
+          'One entry per UTC day, oldest first, for the last `days` days (1 to 90, default 30): the amount charged that day in micro-dollars, the contracts pinned, the items and bytes stored, and the balance at the end of the day.',
+        parameters: [
+          { name: 'days', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 90 } },
+        ],
+        responses: {
+          '200': { description: 'The days.' },
+          '400': { description: 'days is not a whole number from 1 to 90.' },
+          '401': { description: 'No valid session.' },
+        },
+      },
+    },
+    '/billing/top-up': {
+      post: {
+        tags: ['Account'],
+        summary: 'Top up account credit through x402',
+        'x-example': '/billing/top-up?amount=5',
+        description:
+          'Adds credit to the signed-in account. Without a payment the answer is 402 with the payment terms (PAYMENT-REQUIRED header). The wallet signs the payment and sends it again in the PAYMENT-SIGNATURE header; the facilitator settles it and one ledger row is written, unless that chain and transaction hash were already credited. The credit goes to the signed-in account, not to the paying wallet. Amounts are whole cents from 1 to 1000 dollars.',
+        parameters: [
+          {
+            name: 'amount',
+            in: 'query',
+            required: true,
+            description: 'Dollars to add, from 1 to 1000, with at most two decimal places.',
+            schema: { type: 'string' },
+          },
+        ],
+        responses: {
+          '200': { description: 'Payment settled. credited is false when this payment was already credited.' },
+          '400': { description: 'The amount is not acceptable.' },
+          '401': { description: 'No valid session. Refused before any payment is asked for.' },
+          '402': { description: 'Payment required, or the payment was refused or not settled.' },
+          '500': { description: 'The route has no price.' },
+          '503': { description: 'Billing is off, or the payment service cannot be reached.' },
+        },
+      },
+    },
     '/ipfs/{cid}': {
       get: {
         tags: ['Token Endpoints'],
@@ -809,6 +1018,35 @@ export const openapi = {
             description: `${IMAGE_RESPONSE['200'].description} x-resolved-chain (see the operation description).`,
           },
           ...REDIRECT_RESPONSE,
+        },
+      },
+    },
+    '/image/{chainId}/{address}/{tokenNumber}': {
+      get: {
+        tags: ['Image Endpoints'],
+        summary: 'Picture of one item of an ERC-721 or ERC-1155 contract',
+        description:
+          'Reads tokenURI (ERC-721) or uri (ERC-1155) on chain, follows the metadata to its picture, and sends the sanitized picture. Data addresses are decoded in place. The picture is kept for five minutes, not forever, because on-chain art can change. Answers that are not a picture (404) are kept for ten minutes. Rate limited per item and per caller.',
+        'x-example': '/image/eip155-1/0xC36442b4a4522E871399CD717aBDD847Ab11FE88/1',
+        parameters: [
+          CHAIN_ID_PARAM,
+          ADDRESS_PARAM,
+          {
+            name: 'tokenNumber',
+            in: 'path',
+            required: true,
+            description: 'Unsigned 256-bit decimal token number, no sign and no leading zeros.',
+            schema: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' },
+          },
+        ],
+        responses: {
+          '200': { description: 'The item picture, with its media type.' },
+          '400': { description: 'The address or token number is malformed.' },
+          '404': {
+            description: 'The contract is not an item contract, the token does not exist, or its picture was refused.',
+          },
+          '429': { description: 'Too many requests for this item or from this caller. Retry after 60 seconds.' },
+          '503': { description: 'The chain or the picture could not be read right now. Retry after the time given.' },
         },
       },
     },

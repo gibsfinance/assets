@@ -10,6 +10,8 @@ const E2E_PORT = Number(process.env.E2E_PORT) || 5199
 
 export default defineConfig({
   testDir: './e2e',
+  // The billing journey needs its own stack; run-billing-journey.mjs starts it.
+  testIgnore: 'billing/**',
   outputDir: './e2e/test-results',
   snapshotPathTemplate: '{testDir}/snapshots/{testName}/{arg}{ext}',
   fullyParallel: true,

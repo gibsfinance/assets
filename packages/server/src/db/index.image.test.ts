@@ -765,6 +765,24 @@ describe('fetchImage', () => {
     expect(result).toBeNull()
   })
 
+  it('gives up at the default timeout but keeps a slower logo when the caller raises it', async () => {
+    const slowAnswer = (signal: AbortSignal | null | undefined) =>
+      new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(new Response(PNG_BYTES)), 150)
+        signal?.addEventListener('abort', () => {
+          clearTimeout(timer)
+          reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+        })
+      })
+    fetchMock.mockImplementationOnce((_url: string, init: { signal?: AbortSignal }) => slowAnswer(init.signal))
+    expect(await fetchImage('https://example.com/icon.png', undefined, 'solana-metadata', undefined, 50)).toBeNull()
+
+    fetchMock.mockImplementationOnce((_url: string, init: { signal?: AbortSignal }) => slowAnswer(init.signal))
+    expect(
+      await fetchImage('https://example.com/icon.png', undefined, 'solana-metadata', undefined, 1_000),
+    ).not.toBeNull()
+  })
+
   it('swallows an invalid-URL error and returns null', async () => {
     fetchMock.mockRejectedValue(new Error('Invalid URL'))
     const result = await fetchImage('not a real url', undefined, 'trustwallet')

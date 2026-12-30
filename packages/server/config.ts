@@ -4,6 +4,8 @@ import { readLimit } from './src/runtime/read-limit'
 import { readSwitch } from './src/runtime/read-switch'
 import { readHostnames } from './src/runtime/read-hostnames'
 import { readEtherscanSettings } from './src/collect/etherscan-settings'
+import { readBillingSettings } from './src/billing/settings'
+import { readFollowedContracts } from './src/item-image/follow-config'
 
 const database = {
   url: process.env.DATABASE_URL || 'postgres://gibassets:password@localhost:5876/gibassets',
@@ -142,6 +144,12 @@ const etherscan = readEtherscanSettings(process.env)
 const docsHostnames = readHostnames(process.env.DOCS_HOSTNAMES)
 
 /**
+ * Billing settings (wallet sign-in, credits, x402 top-ups). See `src/billing/settings.ts`. The price
+ * values are placeholders until the owner sets them. Read once, so a bad value stops start-up by name.
+ */
+const billing = readBillingSettings(process.env)
+
+/**
  * Lower-case name of the request header that carries the real client address, for example
  * `cf-connecting-ip` behind the Cloudflare proxy or tunnel (CLIENT_ADDRESS_HEADER). Empty, the
  * default, trusts no header. Set it only when the server can be reached through that proxy alone:
@@ -149,6 +157,24 @@ const docsHostnames = readHostnames(process.env.DOCS_HOSTNAMES)
  * `server/image/client-address.ts`.
  */
 const clientAddressHeader = process.env.CLIENT_ADDRESS_HEADER?.trim().toLowerCase() || undefined
+
+/**
+ * Item picture storage (`item-image/item-store.ts`). An item's picture is stored once its item was asked for more
+ * than `itemHotRequestThreshold` times within `itemHotWindowMinutes`. Hot storage keeps `itemHotMaxItems` pictures and
+ * `itemHotMaxBytes` bytes, and evicts the least recently requested while either is passed. A pinned contract's pictures are stored on first request and never
+ * evicted, up to `itemPinnedMaxItems`.
+ */
+const itemHotRequestThreshold = readLimit(process.env.ITEM_HOT_REQUEST_THRESHOLD, 10)
+const itemHotWindowMinutes = readLimit(process.env.ITEM_HOT_WINDOW_MINUTES, 60)
+const itemHotMaxItems = readLimit(process.env.ITEM_HOT_MAX_ITEMS, 10_000)
+// 2 GB. An item picture can be 8 MB, so the item count alone does not bound the disk: 10,000 large pictures could fill it.
+// Pinned pictures do not count against this bound.
+const itemHotMaxBytes = readLimit(process.env.ITEM_HOT_MAX_BYTES, 2 * 1024 * 1024 * 1024)
+const itemPinnedMaxItems = readLimit(process.env.ITEM_PINNED_MAX_ITEMS, 1_000_000)
+// Contracts followed without an account (`item-image/follow.ts`), and the most item pictures prewarmed per pass.
+const itemFollowedContracts = readFollowedContracts(process.env.ITEM_FOLLOWED_CONTRACTS)
+const itemFollowPrewarmPerPass = readLimit(process.env.ITEM_FOLLOW_PREWARM_PER_PASS, 500)
+const itemFollowPrewarmSeconds = readLimit(process.env.ITEM_FOLLOW_PREWARM_SECONDS, 300)
 
 Error.stackTraceLimit = Infinity
 
@@ -168,4 +194,13 @@ export default {
   etherscan,
   docsHostnames,
   clientAddressHeader,
+  billing,
+  itemHotRequestThreshold,
+  itemHotWindowMinutes,
+  itemHotMaxItems,
+  itemHotMaxBytes,
+  itemPinnedMaxItems,
+  itemFollowedContracts,
+  itemFollowPrewarmPerPass,
+  itemFollowPrewarmSeconds,
 }

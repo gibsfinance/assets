@@ -57,6 +57,19 @@ describe('CopyButton', () => {
     expect(screen.getByRole('button', { name: /Copy address/ })).toBeTruthy()
   })
 
+  it('shows the check and the copied tooltip on the icon button, then returns to the label', async () => {
+    vi.useFakeTimers()
+    stubClipboard(async () => {})
+    render(<CopyButton text={ADDRESS} label="Copy address" variant="icon" />)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy address' }))
+    })
+    expect(screen.getByRole('button', { name: 'Copy address' }).getAttribute('title')).toBe('Copied')
+    act(() => {
+      vi.advanceTimersByTime(COPIED_FEEDBACK_MS)
+    })
+    expect(screen.getByRole('button', { name: 'Copy address' }).getAttribute('title')).toBe('Copy address')
+  })
   it('draws the secondary look when asked, and the primary look by default', () => {
     const { unmount } = render(<CopyButton text={ADDRESS} label="Copy" variant="secondary" />)
     expect(screen.getByRole('button').className).toContain('border-border')

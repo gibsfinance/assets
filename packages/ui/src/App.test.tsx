@@ -28,6 +28,8 @@ function stubFetch() {
     'fetch',
     vi.fn().mockImplementation((input: string) => {
       const url = String(input)
+      if (url.includes('/account/session'))
+        return Promise.resolve({ ok: false, status: 401, json: () => Promise.resolve({}) })
       const body = url.includes('openapi.json') ? { paths: {}, tags: [] } : []
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) })
     }),
@@ -107,6 +109,11 @@ describe('App routes', () => {
   it('serves the documentation, also lazily loaded, at /docs', TEST_OPTIONS, async () => {
     visit('#/docs')
     expect(await screen.findByText(/Complete reference for the Gib Assets API/, {}, WAIT)).toBeTruthy()
+  })
+
+  it('serves the account page, also lazily loaded, at /account', TEST_OPTIONS, async () => {
+    visit('#/account')
+    expect(await screen.findByRole('heading', { level: 1, name: /Keep every item image/ }, WAIT)).toBeTruthy()
   })
 
   it('still honours the retired /wizard address by sending it to the studio', TEST_OPTIONS, async () => {
