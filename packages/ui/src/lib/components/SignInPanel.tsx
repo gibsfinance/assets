@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { decodePicture } from '../utils/decode-picture'
+import { loadPictures } from '../utils/load-pictures'
 import {
   beginSwap,
   finishSwap,
@@ -29,12 +30,12 @@ export const MOSAIC_MOTION: MosaicMotion = 'wave'
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 /**
- * The non-fungible token collections the mosaic shows, all on Ethereum. Moonbirds is left out: its items answered 404.
+ * The non-fungible token collections the mosaic shows, all on Ethereum, all square pictures. Moonbirds is left out
+ * because its contract publishes no metadata, and Uniswap positions because their tall cards crop to a black square.
  */
 const MOSAIC_ADDRESSES = [
   '0xED5AF388653567Af2F388E6224dC7C4b3241C544',
   '0xBd3531dA5CF5857e7CfAA92426877b022e612cf8',
-  '0xC36442b4a4522E871399CD717aBDD847Ab11FE88',
   '0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D',
   '0x8a90CAb2b38dba80c64b7734e58Ee1dB38B8992e',
   '0x5Af0D9827E0c53E4799BB226655A1de152A425a5',
@@ -63,16 +64,25 @@ export function useMotionAllowed(): boolean {
 }
 
 /**
- * Loads every candidate picture once and keeps those that decode, in their order. The grid cycles only through these.
+ * Loads the candidate pictures a few at a time and keeps those that decode, in their order. The grid starts as soon as
+ * it can be filled, and the rest join the pool when every check has ended.
  *
- * @returns The pictures that loaded. Empty until the check ends.
+ * @returns The pictures that loaded. Empty until enough have loaded or every check has ended.
  */
 function useLoadedPictures(): readonly string[] {
   const [loaded, setLoaded] = useState<readonly string[]>([])
   useEffect(() => {
-    void Promise.all(MOSAIC_PICTURES.map(async (src) => ((await decodePicture(src)) ? src : null))).then((results) => {
-      setLoaded(results.filter((src): src is string => src !== null))
+    let cancelled = false
+    void loadPictures({
+      sources: MOSAIC_PICTURES,
+      check: decodePicture,
+      enough: TILE_COUNT,
+      report: setLoaded,
+      isCancelled: () => cancelled,
     })
+    return () => {
+      cancelled = true
+    }
   }, [])
   return loaded
 }
@@ -88,7 +98,8 @@ function useLoadedPictures(): readonly string[] {
 function useMosaicTiles(animate: boolean, loaded: readonly string[]): readonly number[] {
   const [tiles, setTiles] = useState<readonly number[]>([])
   useEffect(() => {
-    setTiles(initialTiles(loaded.length))
+    // When more pictures join a full grid, the tiles keep what they show; only the pool the waves draw from grows.
+    setTiles((shown) => (shown.length === tileCountFor(loaded.length) ? shown : initialTiles(loaded.length)))
   }, [loaded])
   useEffect(() => {
     if (!animate) return undefined

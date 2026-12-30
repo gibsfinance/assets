@@ -79,6 +79,10 @@ if (!githash) {
     // console.error(err)
   }
 }
+// The API server the dev proxy forwards to. The billing journey moves it with BILLING_SERVER_PORT, so a demo
+// already serving on 3456 never answers the journey's requests.
+const API_TARGET = `http://localhost:${process.env.BILLING_SERVER_PORT || 3456}`
+
 export default defineConfig(({ isSsrBuild }) => ({
   plugins: [
     replace({
@@ -102,16 +106,16 @@ export default defineConfig(({ isSsrBuild }) => ({
       ? undefined
       : {
           // IMAGE_PROXY_TARGET lets the billing demo show real logos from a deployed instance.
-          '/image': { target: process.env.IMAGE_PROXY_TARGET || 'http://localhost:3456', changeOrigin: true },
-          '/list': { target: 'http://localhost:3456', changeOrigin: true },
-          '/token': { target: 'http://localhost:3456', changeOrigin: true },
-          '/api': { target: 'http://localhost:3456', changeOrigin: true },
-          '/openapi.json': { target: 'http://localhost:3456', changeOrigin: true },
-          '/networks': { target: 'http://localhost:3456', changeOrigin: true },
-          '/stats': { target: 'http://localhost:3456', changeOrigin: true },
-          '/sprite': { target: 'http://localhost:3456', changeOrigin: true },
-          '/account': { target: 'http://localhost:3456', changeOrigin: true },
-          '/billing': { target: 'http://localhost:3456', changeOrigin: true },
+          '/image': { target: process.env.IMAGE_PROXY_TARGET || API_TARGET, changeOrigin: true },
+          '/list': { target: API_TARGET, changeOrigin: true },
+          '/token': { target: API_TARGET, changeOrigin: true },
+          '/api': { target: API_TARGET, changeOrigin: true },
+          '/openapi.json': { target: API_TARGET, changeOrigin: true },
+          '/networks': { target: API_TARGET, changeOrigin: true },
+          '/stats': { target: API_TARGET, changeOrigin: true },
+          '/sprite': { target: API_TARGET, changeOrigin: true },
+          '/account': { target: API_TARGET, changeOrigin: true },
+          '/billing': { target: API_TARGET, changeOrigin: true },
         },
   },
   preview: {
