@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { skipToken, useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import AddContractForm, { type PinDraft, type PinPreviewState } from '../components/AddContractForm'
 import LedgerTable, { type LedgerTableProps } from '../components/LedgerTable'
@@ -36,6 +36,9 @@ import { truncateAddress } from '../utils/formatting'
 /** Days of usage the overview chart shows. */
 const USAGE_DAYS = 30
 
+/** Ledger rows shown until the person asks for all of them. */
+const RECENT_LEDGER_ROWS = 5
+
 /** The sentence under the add form for a refused add. An accepted add shows nothing. */
 const addRefusalMessage = (result: AddPinResult | undefined): string | null => {
   if (result?.kind === 'already-pinned') return 'This contract is already pinned on this account.'
@@ -52,11 +55,12 @@ const previewState = (draft: PinDraft | null, query: UseQueryResult<PinPreview>)
   return { status: 'ready', standard: query.data.standard, dailyCostMicroDollars: query.data.dailyCostMicroDollars }
 }
 
-/** The overview's state, from the three queries it reads. Any failure shows as a failure. */
+/** The overview's state, from the three queries it reads and the add-credit section. Any failure shows as a failure. */
 const overviewState = (
   ledger: UseQueryResult<Ledger | null>,
   pins: UseQueryResult<Pin[]>,
   usage: UseQueryResult<UsageDay[]>,
+  topUp: ReactNode,
 ): OverviewPanelProps => {
   if (ledger.isError || pins.isError || usage.isError) return { status: 'error' }
   if (!ledger.data || !pins.data || !usage.data) return { status: 'loading' }
@@ -66,6 +70,7 @@ const overviewState = (
     balanceMicroDollars: ledger.data.balanceMicroDollars,
     dailyCostMicroDollars,
     usageDays: usage.data,
+    topUp,
   }
 }
 
@@ -134,12 +139,15 @@ const pinnedState = (
 }
 
 /**
- * The account page. Signed out, it explains gib.show and offers the wallet. Signed in, it shows the overview,
- * the pinned contracts with the add flow, the top-up, and the ledger.
+ * The account page. Signed out, it explains gib.show and offers the wallet. Signed in, it reads top to bottom: the
+ * balance summary with the add-credit section, the pinned contracts with the add flow, and the ledger.
  */
 export default function Account() {
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState<PinDraft | null>(null)
+  const [topUpOpen, setTopUpOpen] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
+  const [ledgerAll, setLedgerAll] = useState(false)
   const billing = useQuery({ queryKey: ['account', 'billing-status'], queryFn: fetchBillingStatus })
   const session = useQuery({ queryKey: ['account', 'session'], queryFn: fetchSession })
   const signedIn = Boolean(session.data)
@@ -164,6 +172,7 @@ export default function Account() {
     mutationFn: (next: PinDraft) => addPin(next.chainId, next.address),
     onSuccess: (result) => {
       if (result.kind !== 'added') return
+      setAddOpen(false)
       // The first day is charged on pin, so the balance changes with the list.
       void refreshPins()
       void refreshAccount()
@@ -197,9 +206,40 @@ export default function Account() {
     onDraftChange: setDraft,
     onSubmit: (next: PinDraft) => add.mutate(next),
   }
+  const paymentNetworkName = signedIn && billing.data ? pinChainName(billing.data.network.chainId) : undefined
+  const addShown = addOpen || pins.data?.length === 0
+  const ledgerState = ledgerTableState(ledger)
+  const hasMoreLedgerRows = ledgerState.status === 'ready' && ledgerState.rows.length > RECENT_LEDGER_ROWS
+  const ledgerView: LedgerTableProps =
+    ledgerState.status === 'ready' && !ledgerAll
+      ? { status: 'ready', rows: ledgerState.rows.slice(0, RECENT_LEDGER_ROWS) }
+      : ledgerState
+  const balanceEmpty = ledger.data?.balanceMicroDollars === 0
+  const topUpShown = topUpOpen || balanceEmpty
+  const topUpView = topUpShown ? (
+    <div className="flex flex-col gap-4">
+      <h3 className="font-heading text-lg font-semibold text-content-strong">Add credit</h3>
+      <TopUpSection
+        billing={billing}
+        billingOff={topUp.data?.kind === 'billing-off'}
+        networkName={paymentNetworkName ?? null}
+        pending={topUp.isPending}
+        error={topUp.isError ? describeAccountError(topUp.error) : null}
+        notice={topUpNotice(topUp.data)}
+        onSubmit={(dollars) => topUp.mutate(dollars)}
+      />
+    </div>
+  ) : (
+    <button
+      type="button"
+      onClick={() => setTopUpOpen(true)}
+      className="w-fit rounded-md bg-accent px-4 py-2.5 font-medium text-black hover:bg-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+      Add credit
+    </button>
+  )
 
   return (
-    <main className="mx-auto flex max-w-6xl flex-col gap-20 px-6 py-12 md:py-16">
+    <main className="mx-auto flex max-w-6xl flex-col gap-10 px-6 py-10 md:gap-12 md:py-12">
       {session.isPending && <p className="text-content-subtle">Checking your session…</p>}
       {session.isError && (
         <p role="alert" className="text-danger-strong">
@@ -227,36 +267,44 @@ export default function Account() {
               Sign out
             </button>
           </header>
-          <OverviewPanel {...overviewState(ledger, pins, usage)} />
-          <section className="flex flex-col gap-8" aria-labelledby="pinned-heading">
-            <h2 id="pinned-heading" className="font-heading text-2xl font-semibold text-content-strong">
-              Pinned contracts
-            </h2>
-            <PinnedContracts {...pinsView} />
-            <div className="flex flex-col gap-5 border-t border-border-subtle pt-8">
-              <h3 className="font-heading text-lg font-semibold text-content-strong">Pin a contract</h3>
-              <AddContractForm {...addView} />
+          <OverviewPanel {...overviewState(ledger, pins, usage, topUpView)} />
+          <section className="flex flex-col gap-6" aria-labelledby="pinned-heading">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <h2 id="pinned-heading" className="font-heading text-2xl font-semibold text-content-strong">
+                Pinned contracts
+              </h2>
+              {!addShown && (
+                <button
+                  type="button"
+                  onClick={() => setAddOpen(true)}
+                  className="rounded-md bg-accent px-4 py-2.5 font-medium text-black hover:bg-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                  Pin a contract
+                </button>
+              )}
             </div>
-          </section>
-          <section className="flex flex-col gap-6" aria-labelledby="top-up-heading">
-            <h2 id="top-up-heading" className="font-heading text-2xl font-semibold text-content-strong">
-              Top up
-            </h2>
-            <TopUpSection
-              billing={billing}
-              billingOff={topUp.data?.kind === 'billing-off'}
-              networkName={billing.data ? pinChainName(billing.data.network.chainId) : null}
-              pending={topUp.isPending}
-              error={topUp.isError ? describeAccountError(topUp.error) : null}
-              notice={topUpNotice(topUp.data)}
-              onSubmit={(dollars) => topUp.mutate(dollars)}
-            />
+            <PinnedContracts {...pinsView} />
+            {addShown && (
+              <div className="flex flex-col gap-5">
+                <h3 className="font-heading text-lg font-semibold text-content-strong">Pin a contract</h3>
+                <AddContractForm {...addView} paymentNetworkName={paymentNetworkName} />
+              </div>
+            )}
           </section>
           <section className="flex flex-col gap-6" aria-labelledby="ledger-heading">
-            <h2 id="ledger-heading" className="font-heading text-2xl font-semibold text-content-strong">
-              Ledger
-            </h2>
-            <LedgerTable {...ledgerTableState(ledger)} />
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <h2 id="ledger-heading" className="font-heading text-2xl font-semibold text-content-strong">
+                {ledgerAll ? 'All activity' : 'Recent activity'}
+              </h2>
+              {hasMoreLedgerRows && (
+                <button
+                  type="button"
+                  onClick={() => setLedgerAll((current) => !current)}
+                  className="rounded-md px-2 py-1 text-content-control underline-offset-4 hover:underline">
+                  {ledgerAll ? 'Show recent only' : 'Show all'}
+                </button>
+              )}
+            </div>
+            <LedgerTable {...ledgerView} />
           </section>
         </>
       )}

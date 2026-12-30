@@ -4,6 +4,7 @@
  * and the messages a failed request shows.
  */
 import { RequestFailure, WalletMissingError, type LedgerRow } from '../account/account-api'
+import type { UsageDay } from '../account/pins-api'
 
 /** Micro-dollars in one dollar. USDC has six decimals, so the server counts in micro-dollars. */
 export const MICRO_DOLLARS_PER_DOLLAR = 1_000_000
@@ -63,6 +64,17 @@ export const spentLastDayMicroDollars = (rows: readonly LedgerRow[], nowMs: numb
  */
 export const daysRemaining = (balanceMicroDollars: number, spentPerDayMicroDollars: number): number | null =>
   spentPerDayMicroDollars > 0 ? balanceMicroDollars / spentPerDayMicroDollars : null
+
+/**
+ * The usage rows from the first day with a balance or a charge, so a chart starts where the account's history does.
+ *
+ * @param days - Usage rows, oldest first.
+ * @returns The rows from the first active day on, or no rows when the account has never been active.
+ */
+export const daysSinceFirstActivity = (days: readonly UsageDay[]): readonly UsageDay[] => {
+  const firstActive = days.findIndex((day) => day.balanceMicroDollars > 0 || day.chargedMicroDollars > 0)
+  return firstActive === -1 ? [] : days.slice(firstActive)
+}
 
 /**
  * Reads a top-up amount typed by a person, with the same rules the server applies.

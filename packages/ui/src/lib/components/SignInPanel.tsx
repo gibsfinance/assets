@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { getApiUrl } from '../utils'
+import { useEffect, useState } from 'react'
 
 /** What the sign-in panel shows: whether the wallet is being asked, and any error from the last try. */
 export type SignInPanelProps = {
@@ -8,91 +7,140 @@ export type SignInPanelProps = {
   onSignIn: () => void
 }
 
-/** The three things a person gets from pinning, in the order they decide. */
-const PROMISES = [
-  { title: 'Pin a contract.', body: 'Its item images are stored, so they load at once for everyone, hot or not.' },
-  {
-    title: 'Top up with USD Coin (USDC).',
-    body: 'Payment runs through x402 and adds credit to your balance. Images never ask for payment.',
-  },
-  {
-    title: 'Sign in without a password.',
-    body: 'Your wallet signs a message to prove the address is yours. It sends no transaction.',
-  },
-] as const
+/** The origin the mosaic pictures come from. Absolute, so the signed-out page shows the same pictures on any host. */
+const IMAGE_ORIGIN = 'https://gib.show'
+
+/** How long each tile shows one item before it cross-fades to the next. */
+const FLIP_MS = 4000
+
+/** Gap between one tile starting its cycle and the next, so the grid changes in a wave rather than all at once. */
+const STAGGER_MS = 450
+
+/** The query that asks the system for less motion. */
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 /**
- * The token logos the mosaic shows. They are gib.show's own answers, so the first screen is the product showing
- * itself: well-known tokens, each served from its own chain at its own address.
+ * The non-fungible token collections the mosaic shows, all on Ethereum. Each serves its first two items as a
+ * picture (checked 2026-12-29). Moonbirds is left out: its items answered 404.
  */
-const MOSAIC_PATHS = [
-  '/image/1/0xdAC17F958D2ee523a2206206994597C13D831ec7',
-  '/image/8453/0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
-  '/image/1/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
-  '/image/1/0x6B175474E89094C44Da98b954EedeAC495271d0F',
-  '/image/1/0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984',
-  '/image/10/0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85',
-  '/image/1/0x514910771AF9Ca656af840dff83E8264EcF986CA',
-  '/image/1/0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599',
-  '/image/1/0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE',
-  '/image/1/0x7D1AfA7B718fb893dB30A3aBc0Cfc608AaCfeBB0',
-  '/image/1/0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9',
-  '/image/1/0x6982508145454Ce325dDbE47a25d4ec3d2311933',
-  '/image/10/0x4200000000000000000000000000000000000042',
-  '/image/42161/0x912CE59144191C1204E64559FE8253a0e49E6548',
-  '/image/369/0xA1077a294dDE1B09bB078844df40758a5D0f9a27',
-  '/image/1/0xc944E90C64B2c07662A292be6244BDf05Cda44a7',
+const MOSAIC_ADDRESSES = [
+  '0xED5AF388653567Af2F388E6224dC7C4b3241C544',
+  '0xBd3531dA5CF5857e7CfAA92426877b022e612cf8',
+  '0xC36442b4a4522E871399CD717aBDD847Ab11FE88',
+  '0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D',
+  '0x8a90CAb2b38dba80c64b7734e58Ee1dB38B8992e',
+  '0x5Af0D9827E0c53E4799BB226655A1de152A425a5',
 ] as const
 
 /**
- * One tile of the mosaic. A tile whose image does not load shows its plain placeholder, never a broken icon.
+ * The picture pair a tile cross-fades between: the first and second item of one collection.
  *
- * @param props.path - The gib.show image route the tile shows.
+ * @param address - The collection's contract address.
+ * @returns The two absolute item-picture addresses.
  */
-function MosaicTile({ path }: { path: string }) {
+const pairFor = (address: string): readonly [string, string] => [
+  `${IMAGE_ORIGIN}/image/1/${address}/1`,
+  `${IMAGE_ORIGIN}/image/1/${address}/2`,
+]
+
+/** Twelve tiles, the collections in turn, so no collection forms one block. */
+const MOSAIC_TILES = Array.from({ length: 12 }, (_, index) => ({
+  pair: pairFor(MOSAIC_ADDRESSES[index % MOSAIC_ADDRESSES.length]),
+  delayMs: index * STAGGER_MS,
+}))
+
+/**
+ * Whether the page may move on its own. Reduced motion, or a browser with no media query support, keeps the grid still.
+ *
+ * @returns True when the tiles may cycle.
+ */
+export function useMotionAllowed(): boolean {
+  const [allowed, setAllowed] = useState(false)
+  useEffect(() => {
+    const reduced = window.matchMedia?.(REDUCED_MOTION_QUERY)?.matches
+    setAllowed(reduced === false)
+  }, [])
+  return allowed
+}
+
+/**
+ * One picture of a tile. A picture that fails to load is removed, leaving the tile's plain background.
+ *
+ * @param props.src - The absolute item-picture address.
+ * @param props.visible - Whether this picture is the one showing.
+ */
+function TilePicture({ src, visible }: { src: string; visible: boolean }) {
   const [failed, setFailed] = useState(false)
+  if (failed) return null
   return (
-    <span className="aspect-square overflow-hidden rounded-lg bg-surface-control">
-      {!failed && (
-        <img
-          src={getApiUrl(path)}
-          alt=""
-          loading="lazy"
-          onError={() => setFailed(true)}
-          className="size-full object-cover"
-        />
-      )}
+    <img
+      src={src}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className={`absolute inset-0 size-full object-cover transition-opacity duration-700 ${visible ? 'opacity-100' : 'opacity-0'}`}
+    />
+  )
+}
+
+/**
+ * One tile of the mosaic. When motion is allowed it cross-fades between its two pictures every `FLIP_MS`, after its
+ * stagger delay. Otherwise it shows the first picture and never moves.
+ *
+ * @param props.pair - The two item pictures the tile alternates between.
+ * @param props.delayMs - How long to wait before the tile's first change.
+ * @param props.animate - Whether the tile may change.
+ */
+function MosaicTile({
+  pair,
+  delayMs,
+  animate,
+}: {
+  pair: readonly [string, string]
+  delayMs: number
+  animate: boolean
+}) {
+  const [second, setSecond] = useState(false)
+  useEffect(() => {
+    if (!animate) return undefined
+    let interval: ReturnType<typeof setInterval> | undefined
+    const start = setTimeout(() => {
+      interval = setInterval(() => setSecond((current) => !current), FLIP_MS)
+    }, delayMs)
+    return () => {
+      clearTimeout(start)
+      clearInterval(interval)
+    }
+  }, [animate, delayMs])
+  return (
+    <span className="relative aspect-square overflow-hidden rounded-lg bg-surface-control">
+      <TilePicture src={pair[0]} visible={!second} />
+      <TilePicture src={pair[1]} visible={second} />
     </span>
   )
 }
 
 /**
  * The first thing a visitor sees: what gib.show is, what pinning buys, then the button that connects a wallet.
- * The mosaic beside it is real gib.show artwork, drifting slowly. Reduced motion keeps it still.
+ * The mosaic beside it is real item pictures from the collections, each tile changing item in turn, so the grid
+ * shows that the images load at once. Reduced motion keeps the grid still.
  *
  * @param props - The panel's state and its sign-in handler.
  */
 export default function SignInPanel({ pending, error, onSignIn }: SignInPanelProps) {
+  const animate = useMotionAllowed()
   return (
     <section className="grid gap-12 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-center">
       <div className="flex flex-col gap-8">
         <div className="flex flex-col gap-4">
           <h1 className="font-heading text-4xl font-semibold tracking-tight text-content-strong md:text-5xl">
-            Keep every item image of your NFT contracts loading at once.
+            Keep every item image of your non-fungible token contracts loading at once.
           </h1>
           <p className="max-w-xl text-lg text-content-body">
-            gib.show stores the item images of the NFT contracts you pin and serves them at the same addresses to
-            everyone. Pinning spends prepaid credit, and nothing else is charged.
+            gib.show stores the item images of the non-fungible token contracts you pin and serves them at the same
+            addresses to everyone. Pinning spends prepaid credit, and nothing else is charged.
           </p>
         </div>
-        <ul className="flex flex-col divide-y divide-border-subtle border-y border-border-subtle">
-          {PROMISES.map((promise) => (
-            <li key={promise.title} className="flex flex-col gap-1 py-4">
-              <span className="font-medium text-content-strong">{promise.title}</span>
-              <span className="text-content-muted">{promise.body}</span>
-            </li>
-          ))}
-        </ul>
         <div className="flex flex-col gap-3">
           <button
             type="button"
@@ -109,9 +157,9 @@ export default function SignInPanel({ pending, error, onSignIn }: SignInPanelPro
         </div>
       </div>
       <div aria-hidden="true" className="overflow-hidden rounded-2xl bg-surface-inset p-3 md:p-4">
-        <div className="grid grid-cols-4 gap-2 motion-safe:animate-[mosaic-drift_24s_ease-in-out_infinite_alternate] md:gap-3">
-          {MOSAIC_PATHS.map((path) => (
-            <MosaicTile key={path} path={path} />
+        <div className="grid grid-cols-4 gap-2 md:gap-3">
+          {MOSAIC_TILES.map((tile) => (
+            <MosaicTile key={tile.pair[0]} pair={tile.pair} delayMs={tile.delayMs} animate={animate} />
           ))}
         </div>
       </div>

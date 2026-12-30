@@ -7,7 +7,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { installTestWallet } from './test-wallet'
 
 /** The served server on this machine, started by run-billing-journey.mjs. */
-const API = 'http://localhost:3456'
+const API = `http://localhost:${process.env.BILLING_SERVER_PORT || 3456}`
 /** A contract the chain stub answers as an ERC-721 named "Test Collection". */
 const CONTRACT = '0x2222222222222222222222222222222222222222'
 const TOP_UP_DOLLARS = 10
