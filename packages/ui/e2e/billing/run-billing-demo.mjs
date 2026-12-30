@@ -43,7 +43,9 @@ Object.assign(env, {
   BILLING_FACILITATOR_URL: `http://localhost:${FACILITATOR_PORT}`,
   RPC_1: 'https://ethereum-rpc.publicnode.com',
   RPC_84532: 'https://sepolia.base.org',
-  __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: HOST,
+  // Token logos and item pictures from production; the local database holds none.
+  IMAGE_PROXY_TARGET: 'https://gib.show',
+  DEMO_ALLOWED_HOST: HOST,
 })
 
 const children = []
@@ -92,8 +94,10 @@ children.push(
   }),
 )
 await waitFor(async () => (await fetch(`http://localhost:${SERVER_PORT}/billing/status`)).ok, 'server', 180_000)
+// A production build: a few files, where the dev server sends a hundred-plus that crawl over a tailnet.
+execFileSync('npx', ['vite', 'build'], { cwd: uiRoot, env: { ...env, VITE_SERVICE_WORKER: 'off' }, stdio: 'ignore' })
 children.push(
-  spawn('npx', ['vite', '--host', '127.0.0.1', '--port', String(UI_PORT), '--strictPort'], {
+  spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(UI_PORT), '--strictPort'], {
     cwd: uiRoot,
     env,
     stdio: 'ignore',

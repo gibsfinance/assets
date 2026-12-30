@@ -101,7 +101,8 @@ export default defineConfig(({ isSsrBuild }) => ({
     proxy: process.env.PUBLIC_BASE_URL
       ? undefined
       : {
-          '/image': { target: 'http://localhost:3456', changeOrigin: true },
+          // IMAGE_PROXY_TARGET lets the billing demo show real logos from a deployed instance.
+          '/image': { target: process.env.IMAGE_PROXY_TARGET || 'http://localhost:3456', changeOrigin: true },
           '/list': { target: 'http://localhost:3456', changeOrigin: true },
           '/token': { target: 'http://localhost:3456', changeOrigin: true },
           '/api': { target: 'http://localhost:3456', changeOrigin: true },
@@ -114,7 +115,8 @@ export default defineConfig(({ isSsrBuild }) => ({
         },
   },
   preview: {
-    allowedHosts: ['gib.show', 'staging.gib.show'],
+    // DEMO_ALLOWED_HOST: the tailnet name the billing demo is served under.
+    allowedHosts: ['gib.show', 'staging.gib.show', ...(process.env.DEMO_ALLOWED_HOST ? [process.env.DEMO_ALLOWED_HOST] : [])],
   },
   build: {
     // The server bundle is a build input, not a site: it needs none of the public files.
