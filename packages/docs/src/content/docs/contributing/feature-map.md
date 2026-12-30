@@ -7,7 +7,7 @@ sidebar:
 
 Use this page to validate a change. Find the feature area your change touches, run its automated checks, then do its manual check on a deployed instance. The examples use `https://gib.show` (production). For staging, use `https://staging.gib.show`.
 
-Every repository path in backticks on this page is checked by the documentation build. A rename that leaves this map pointing at a missing file fails the build.
+Every repository path in backticks on this page is checked by `yarn workspace docs run check`, which the `docs` job in continuous integration runs. A rename that leaves this map pointing at a missing file fails that job. (The Docker image build does not run it, because the image holds only part of the repository.)
 
 Two commands cover most areas:
 
