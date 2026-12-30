@@ -5,6 +5,7 @@
  * and a picture load each have a limit, and every answer that is not a picture is kept for a while.
  */
 import type { Request, RequestHandler, Response } from 'express'
+import type { Chain } from 'viem'
 import config from '../../../config'
 import { createConcurrencyGate, GATE_FULL } from './concurrency-gate'
 import { createRateLimiter } from './rate-limit'
@@ -15,6 +16,7 @@ import { sanitizeWithPlace } from './sanitizer-pool'
 import { refuse } from './refusal'
 import { attributionHeaders } from './attribution'
 import { fetch as projectFetch } from '../../fetch'
+import { fetchPublic } from '../url-guard'
 import { createChainReader, type ContractReader } from '../../item-image/chain-reader'
 import {
   createEmbeddedPictureCache,
@@ -27,6 +29,7 @@ import { itemStore, type StoredPicture } from '../../item-image/item-store'
 import { parseTokenNumber } from '../../item-image/token-number'
 import {
   chainEndpoints,
+  isOfferedChain,
   createLeastRecentlyUsedCache,
   createValveServedCheck,
   ITEM_READER_CACHE_SIZE,
@@ -104,37 +107,54 @@ const itemRemoteImages = createRemoteImageLoader({
 /** Readers, one per chain, built on first use. The least recently used is dropped, so a caller cannot grow the count. */
 const readers = createLeastRecentlyUsedCache<number, ContractReader>(ITEM_READER_CACHE_SIZE)
 
-/** Whether valve's proxy serves a chain. With no key set it answers false and nothing is probed. */
+/**
+ * The chain with this id when viem knows it and it has an address to read through (see `isOfferedChain`). Answers
+ * from the chain list alone, so a chain nobody can read is refused without any chain call.
+ *
+ * @param chainId The chain id.
+ * @returns The chain, or undefined when it is not offered.
+ */
+function offeredChain(chainId: number): Chain | undefined {
+  const chain = viemChainById(chainId)
+  return chain && isOfferedChain(chain, overrideEndpoints(chainId, process.env)) ? chain : undefined
+}
+
+/**
+ * Whether valve's proxy serves a chain. The probe goes through the outbound guard, never the project fetch, which
+ * records a failed answer with its full address, and the valve address carries the key.
+ */
 const valveServedCheck = createValveServedCheck({
   valveKey: config.valveRpcKey,
-  fetchImpl: projectFetch as typeof fetch,
+  fetchImpl: fetchPublic as typeof fetch,
   now: Date.now,
 })
 
 /**
- * The reader for a chain, or undefined when viem does not know the chain id. It reads through valve's proxy when
- * the proxy serves the chain, then the chain's `RPC_<id>` addresses, then viem's public address.
+ * The reader for an offered chain. It reads through valve's proxy when the proxy serves the chain, then the chain's
+ * `RPC_<id>` addresses, then viem's public address. A reader built while valve's answer was transient is not kept,
+ * so the next answer after its time-to-live builds it again.
  *
- * @param chainId The chain id.
- * @returns The reader, or undefined.
+ * @param chain The offered chain (see `offeredChain`).
+ * @returns The reader.
  */
-async function readerFor(chainId: number): Promise<ContractReader | undefined> {
-  const existing = readers.get(chainId)
+async function readerFor(chain: Chain): Promise<ContractReader> {
+  const existing = readers.get(chain.id)
   if (existing) return existing
-  const chain = viemChainById(chainId)
-  if (!chain) return undefined
+  const overrides = overrideEndpoints(chain.id, process.env)
+  const valveAnswer = await valveServedCheck(chain.id)
   const http = chainEndpoints({
     chain,
     valveKey: config.valveRpcKey,
-    valveServes: await valveServedCheck(chainId),
-    overrides: overrideEndpoints(chainId, process.env),
+    valveServes: valveAnswer === 'served',
+    overrides,
   })
   const reader = createChainReader({
     chain: { ...chain, rpcUrls: { ...chain.rpcUrls, default: { ...chain.rpcUrls.default, http } } },
     timeoutMs: ITEM_CHAIN_TIMEOUT_MS,
     gasCap: ITEM_READ_GAS_CAP,
+    trustedUrls: overrides,
   })
-  readers.set(chainId, reader)
+  if (valveAnswer !== 'transient') readers.set(chain.id, reader)
   return reader
 }
 
@@ -281,12 +301,11 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
     res.status(400).json({ error: 'invalid-item-address' })
     return
   }
-  const reader = await readerFor(parsed.chainId)
-  if (!reader) {
+  const chain = offeredChain(parsed.chainId)
+  if (!chain) {
     res.status(404).json({ error: 'unsupported-chain' })
     return
   }
-  const deadline = AbortSignal.timeout(ITEM_REQUEST_DEADLINE_MS)
   const stored =
     parsed.tokenNumber === null ? null : await itemStore().serveStored({ ...parsed, tokenNumber: parsed.tokenNumber })
   if (stored) {
@@ -298,7 +317,9 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
     refuse(res, refusal)
     return
   }
-  const answer = await gate.run(() => answererFor(parsed.chainId, reader)(parsed, deadline), {
+  const deadline = AbortSignal.timeout(ITEM_REQUEST_DEADLINE_MS)
+  // The chain's reader (and so valve's probe) is looked up only once the request has a place in the gate.
+  const answer = await gate.run(async () => answererFor(parsed.chainId, await readerFor(chain))(parsed, deadline), {
     key: parsed.caller ?? undefined,
   })
   if (answer === GATE_FULL) {
@@ -328,14 +349,13 @@ export const getItemImage: RequestHandler = async (req, res, next) => {
  * @returns The answer; `unavailable` when the chain is not configured.
  */
 export async function answerItemPicture(chainId: number, request: ItemImageRequest): Promise<ItemImageAnswer> {
-  const reader = await readerFor(chainId)
-  return reader
-    ? answererFor(chainId, reader)(request, AbortSignal.timeout(ITEM_REQUEST_DEADLINE_MS))
-    : { kind: 'unavailable' }
+  const chain = offeredChain(chainId)
+  if (!chain) return { kind: 'unavailable' }
+  return answererFor(chainId, await readerFor(chain))(request, AbortSignal.timeout(ITEM_REQUEST_DEADLINE_MS))
 }
 
 /** The chains item pictures can be read on, computed once. */
-const ITEM_CHAINS = itemChainList()
+const ITEM_CHAINS = itemChainList(process.env)
 
 /**
  * Express handler for `GET /image/item-chains`: the chains item pictures can be read on, valve-served ones first.

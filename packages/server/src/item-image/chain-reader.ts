@@ -16,6 +16,7 @@ import {
 } from 'viem'
 import { readContract } from 'viem/actions'
 import { NO_DEADLINE, untilAborted } from './deadline'
+import { fetchPublic } from '../server/url-guard'
 
 /** One contract read. */
 export interface ContractRead {
@@ -43,6 +44,11 @@ export interface ChainReaderOptions {
   timeoutMs: number
   /** Most gas one read may use. It bounds a contract that computes its answer on chain. */
   gasCap: bigint
+  /**
+   * RPC addresses the operator configured. They connect without the public-address check, because one may sit on
+   * the local network. Every other address connects through `fetchPublic`.
+   */
+  trustedUrls?: readonly string[]
   read?: typeof readContract
 }
 
@@ -56,16 +62,23 @@ export function createChainReader({
   chain,
   timeoutMs,
   gasCap,
+  trustedUrls = [],
   read = readContract,
 }: ChainReaderOptions): ContractReader {
   const urls = chain.rpcUrls.default.http
   if (urls.length === 0) return async () => ({ ok: false, reason: 'unavailable' })
+  const trusted = new Set(trustedUrls)
   // ccipRead off: a contract that reverts with OffchainLookup (ERC-3668) names URLs, and viem would
   // fetch them, which would bypass the private-address guard. The revert is then reported as a refusal.
   const client = createPublicClient({
     chain,
     ccipRead: false,
-    transport: fallback(urls.map((url) => http(url, { timeout: timeoutMs, retryCount: 0 }))),
+    transport: fallback(
+      urls.map((url) =>
+        // A public address connects only to public addresses, at connect time, as the outbound guard does.
+        http(url, { timeout: timeoutMs, retryCount: 0, fetchFn: trusted.has(url) ? undefined : publicFetch }),
+      ),
+    ),
   })
   return async (request, { deadline = NO_DEADLINE } = {}) => {
     // An expired request makes no call. A call that is running when the deadline passes is not cancelled
@@ -80,6 +93,9 @@ export function createChainReader({
     }
   }
 }
+
+/** `fetch` for viem's transport on a public address: the outbound guard decides which connections open. */
+const publicFetch = fetchPublic as unknown as typeof fetch
 
 /**
  * Whether a failed read is the contract refusing (a revert, or no data where a value was due), or the

@@ -141,3 +141,52 @@ describe('createChainReader with an OffchainLookup revert (ERC-3668)', () => {
     }
   })
 })
+
+describe('createChainReader public addresses', () => {
+  it('refuses a configured public address that is on loopback, and reaches a trusted one', async () => {
+    const { createServer } = await import('node:http')
+    const hits = { count: 0 }
+    const server = createServer((_request, response) => {
+      hits.count += 1
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x1' }))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const { port } = server.address() as { port: number }
+    const url = `http://127.0.0.1:${port}`
+    const ping = async (client: unknown) =>
+      (client as { request: (r: unknown) => Promise<unknown> }).request({ method: 'eth_chainId' })
+    try {
+      const refused = createChainReader({ chain: chainWith([url]), timeoutMs: 1000, gasCap: 5n, read: ping as never })
+      expect(await refused(request)).toEqual({ ok: false, reason: 'unavailable' })
+      expect(hits.count).toBe(0)
+      const trusted = createChainReader({
+        chain: chainWith([url]),
+        timeoutMs: 1000,
+        gasCap: 5n,
+        trustedUrls: [url],
+        read: ping as never,
+      })
+      expect(await trusted(request)).toEqual({ ok: true, value: '0x1' })
+      expect(hits.count).toBe(1)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('carries no key from an error that names a valve address', async () => {
+    const key = 'valve-test-key-91c2'
+    const read = vi.fn(async () => {
+      throw new Error(`HTTP request failed. URL: https://one.valve.city/rpc/${key}/evm/1`)
+    })
+    const reader = createChainReader({
+      chain: chainWith([`https://one.valve.city/rpc/${key}/evm/1`]),
+      timeoutMs: 10,
+      gasCap: 5n,
+      read: read as unknown as typeof readContract,
+    })
+    const outcome = await reader(request)
+    expect(outcome).toEqual({ ok: false, reason: 'unavailable' })
+    expect(JSON.stringify(outcome)).not.toContain(key)
+  })
+})
