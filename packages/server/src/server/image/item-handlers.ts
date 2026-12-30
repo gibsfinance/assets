@@ -5,7 +5,6 @@
  * and a picture load each have a limit, and every answer that is not a picture is kept for a while.
  */
 import type { Request, RequestHandler, Response } from 'express'
-import type { Chain } from 'viem'
 import config from '../../../config'
 import { createConcurrencyGate, GATE_FULL } from './concurrency-gate'
 import { createRateLimiter } from './rate-limit'
@@ -16,8 +15,8 @@ import { sanitizeWithPlace } from './sanitizer-pool'
 import { refuse } from './refusal'
 import { attributionHeaders } from './attribution'
 import { fetch as projectFetch } from '../../fetch'
-import { fetchPublic } from '../url-guard'
-import { createChainReader, type ContractReader } from '../../item-image/chain-reader'
+import type { ContractReader } from '../../item-image/chain-reader'
+import { createChainReaders, offeredChain } from '../../item-image/chain-readers'
 import {
   createEmbeddedPictureCache,
   createItemImageService,
@@ -33,16 +32,7 @@ import { readSolanaMetadataSettings } from '../../collect/solana-metadata-settin
 import { failureLog } from '@gibs/utils'
 import { itemStore, type StoredPicture } from '../../item-image/item-store'
 import { parseTokenNumber } from '../../item-image/token-number'
-import {
-  chainEndpoints,
-  isOfferedChain,
-  createLeastRecentlyUsedCache,
-  createValveServedCheck,
-  ITEM_READER_CACHE_SIZE,
-  itemChainList,
-  overrideEndpoints,
-  viemChainById,
-} from '../../item-image/item-chain'
+import { createLeastRecentlyUsedCache, ITEM_READER_CACHE_SIZE, itemChainList } from '../../item-image/item-chain'
 
 /** Time one chain call may take, per RPC address, in milliseconds. */
 export const ITEM_CHAIN_TIMEOUT_MS = 5000
@@ -110,59 +100,8 @@ const itemRemoteImages = createRemoteImageLoader({
   shedTransientFailures: true,
 })
 
-/** Readers, one per chain, built on first use. The least recently used is dropped, so a caller cannot grow the count. */
-const readers = createLeastRecentlyUsedCache<number, ContractReader>(ITEM_READER_CACHE_SIZE)
-
-/**
- * The chain with this id when viem knows it and it has an address to read through (see `isOfferedChain`). Answers
- * from the chain list alone, so a chain nobody can read is refused without any chain call.
- *
- * @param chainId The chain id.
- * @returns The chain, or undefined when it is not offered.
- */
-function offeredChain(chainId: number): Chain | undefined {
-  const chain = viemChainById(chainId)
-  return chain && isOfferedChain(chain, overrideEndpoints(chainId, process.env)) ? chain : undefined
-}
-
-/**
- * Whether valve's proxy serves a chain. The probe goes through the outbound guard, never the project fetch, which
- * records a failed answer with its full address, and the valve address carries the key.
- */
-const valveServedCheck = createValveServedCheck({
-  valveKey: config.valveRpcKey,
-  fetchImpl: fetchPublic as typeof fetch,
-  now: Date.now,
-})
-
-/**
- * The reader for an offered chain. It reads through valve's proxy when the proxy serves the chain, then the chain's
- * `RPC_<id>` addresses, then viem's public address. A reader built while valve's answer was transient is not kept,
- * so the next answer after its time-to-live builds it again.
- *
- * @param chain The offered chain (see `offeredChain`).
- * @returns The reader.
- */
-async function readerFor(chain: Chain): Promise<ContractReader> {
-  const existing = readers.get(chain.id)
-  if (existing) return existing
-  const overrides = overrideEndpoints(chain.id, process.env)
-  const valveAnswer = await valveServedCheck(chain.id)
-  const http = chainEndpoints({
-    chain,
-    valveKey: config.valveRpcKey,
-    valveServes: valveAnswer === 'served',
-    overrides,
-  })
-  const reader = createChainReader({
-    chain: { ...chain, rpcUrls: { ...chain.rpcUrls, default: { ...chain.rpcUrls.default, http } } },
-    timeoutMs: ITEM_CHAIN_TIMEOUT_MS,
-    gasCap: ITEM_READ_GAS_CAP,
-    trustedUrls: overrides,
-  })
-  if (valveAnswer !== 'transient') readers.set(chain.id, reader)
-  return reader
-}
+/** The reader for an offered chain, with the item time and gas limits. */
+const readerFor = createChainReaders({ timeoutMs: ITEM_CHAIN_TIMEOUT_MS, gasCap: ITEM_READ_GAS_CAP })
 
 /** Sanitized embedded pictures, one cache for every chain, so the memory limit is not multiplied by the chain count. */
 const sharedEmbeddedPictures = createEmbeddedPictureCache(() => Date.now())

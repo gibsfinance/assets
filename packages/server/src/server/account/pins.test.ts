@@ -99,7 +99,7 @@ const buildApp = (
         options.released?.push(key)
         return true
       },
-      findChain: async (chainId) => (chainId === CHAIN_ID ? ({ id: CHAIN_ID } as Chain) : undefined),
+      findChain: (chainId) => (chainId === CHAIN_ID ? ({ id: CHAIN_ID } as Chain) : undefined),
       detectStandard: async (_chainId, address) =>
         options.standard ? options.standard() : address === ADDRESS ? 'erc721' : null,
       detectName: async () => (options.name ? options.name() : 'Test Collection'),

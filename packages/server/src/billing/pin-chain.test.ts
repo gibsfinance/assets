@@ -1,11 +1,22 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ContractReadOutcome } from '../item-image/chain-reader'
-import { ChainUnavailable, detectContractStandard, detectPinStandard, findChain, readContractName } from './pin-chain'
+import {
+  ChainUnavailable,
+  detectContractStandard,
+  detectPinStandard,
+  readContractName,
+  readerForChain,
+} from './pin-chain'
 
-const { reader } = vi.hoisted(() => ({ reader: vi.fn() }))
-vi.mock('../item-image/chain-reader', () => ({ createChainReader: () => reader }))
-// The real chain list loads the command-line parser and terminal view; the lookup needs only one chain.
-vi.mock('../chains', () => ({ default: () => ({ mainnet: { id: 1, rpcUrls: { default: { http: [] } } } }) }))
+const { reader, createReader } = vi.hoisted(() => ({ reader: vi.fn(), createReader: vi.fn() }))
+vi.mock('../item-image/chain-reader', () => ({
+  createChainReader: (options: unknown) => {
+    createReader(options)
+    return reader
+  },
+}))
+// No valve key, so the shared valve check never probes the network in these tests.
+vi.mock('../../config', () => ({ default: { valveRpcKey: undefined } }))
 
 const ADDRESS = '0x00000000000000000000000000000000000000c3' as const
 const ERC721_ID = '0x80ac58cd'
@@ -62,7 +73,7 @@ describe('detectContractStandard', () => {
 describe('detectPinStandard', () => {
   it('refuses a chain id that is not configured, before any read', async () => {
     reader.mockClear()
-    await expect(detectPinStandard(999_999_999, ADDRESS)).rejects.toBeInstanceOf(ChainUnavailable)
+    await expect(detectPinStandard(4_294_967_295, ADDRESS)).rejects.toBeInstanceOf(ChainUnavailable)
     expect(reader).not.toHaveBeenCalled()
   })
 
@@ -74,10 +85,29 @@ describe('detectPinStandard', () => {
   })
 })
 
-describe('findChain', () => {
-  it('finds a configured chain and answers undefined for an unknown id', async () => {
-    expect((await findChain(1))?.id).toBe(1)
-    expect(await findChain(999_999_999)).toBeUndefined()
+describe('readerForChain', () => {
+  afterEach(() => {
+    delete process.env.RPC_84532
+  })
+
+  it('reads a chain outside the old seven-chain list, such as Arbitrum', async () => {
+    reader.mockImplementation(answering([ERC721_ID]))
+    expect(await detectPinStandard(42161, ADDRESS)).toBe('erc721')
+    expect(createReader).toHaveBeenLastCalledWith(
+      expect.objectContaining({ chain: expect.objectContaining({ id: 42161 }) }),
+    )
+  })
+
+  it('trusts an operator RPC address on loopback, the same as item pictures do', async () => {
+    process.env.RPC_84532 = 'http://localhost:8549'
+    await readerForChain(84532)
+    expect(createReader).toHaveBeenLastCalledWith(expect.objectContaining({ trustedUrls: ['http://localhost:8549'] }))
+  })
+
+  it('refuses a chain that no address can read, before any read', async () => {
+    reader.mockClear()
+    await expect(readerForChain(31337)).rejects.toBeInstanceOf(ChainUnavailable)
+    expect(reader).not.toHaveBeenCalled()
   })
 })
 
@@ -101,7 +131,7 @@ describe('readContractName', () => {
   })
 
   it('throws ChainUnavailable for a chain that is not configured', async () => {
-    await expect(readContractName(2, ADDRESS)).rejects.toBeInstanceOf(ChainUnavailable)
+    await expect(readContractName(4_294_967_295, ADDRESS)).rejects.toBeInstanceOf(ChainUnavailable)
   })
 })
 

@@ -6,7 +6,8 @@
 import { Router, type Response } from 'express'
 import type { Chain } from 'viem'
 import { dailyContractCostMicroDollars } from '../../billing/charge'
-import { detectPinStandard, readContractName, ChainUnavailable, findChain } from '../../billing/pin-chain'
+import { detectPinStandard, readContractName, ChainUnavailable } from '../../billing/pin-chain'
+import { offeredChain } from '../../item-image/chain-readers'
 import {
   createOwnedPin,
   createStandardCache,
@@ -50,7 +51,7 @@ export type AccountPinsRouterOptions = {
   previewRateLimiter: PinRateLimiter
   /** Releases one account's pin; true when that account owned it. */
   releasePin: (key: OwnedContractKey) => Promise<boolean>
-  findChain?: (chainId: number) => Promise<Chain | undefined>
+  findChain?: (chainId: number) => Chain | undefined
   detectStandard?: (chainId: number, address: `0x${string}`) => Promise<string | null>
   /** Reads the contract's name(); a null answer is a contract with no name. */
   detectName?: (chainId: number, address: `0x${string}`) => Promise<string | null>
@@ -70,17 +71,14 @@ type PinKeyResult = { ok: true; key: ContractKey } | { ok: false; error: string 
  * @param findConfiguredChain Looks up a configured chain.
  * @returns The key, or the error code to answer with.
  */
-const readPinKey = async (
-  input: PinKeyInput,
-  findConfiguredChain: (chainId: number) => Promise<Chain | undefined>,
-): Promise<PinKeyResult> => {
+const readPinKey = (input: PinKeyInput, findConfiguredChain: (chainId: number) => Chain | undefined): PinKeyResult => {
   const rawChainId = input.chainId
   const match = typeof rawChainId === 'string' ? CHAIN_TEXT.exec(rawChainId) : null
   const chainId = typeof rawChainId === 'number' ? rawChainId : match ? Number(match[1]) : NaN
   if (!Number.isInteger(chainId)) return { ok: false, error: 'invalid-chain-id' }
   if (typeof input.address !== 'string' || !EVM_ADDRESS.test(input.address))
     return { ok: false, error: 'invalid-address' }
-  if ((await findConfiguredChain(chainId)) === undefined) return { ok: false, error: 'unknown-chain' }
+  if (findConfiguredChain(chainId) === undefined) return { ok: false, error: 'unknown-chain' }
   return { ok: true, key: { chainId, contract: input.address.toLowerCase() } }
 }
 
@@ -93,7 +91,7 @@ const readPinKey = async (
 export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Router => {
   const router = Router()
   const now = (): Date => new Date()
-  const findConfiguredChain = options.findChain ?? findChain
+  const findConfiguredChain = options.findChain ?? offeredChain
   const readStandard = options.detectStandard ?? detectPinStandard
   const detectStandard = createStandardCache({
     now: () => Date.now(),
@@ -157,7 +155,7 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
         res.status(429).set('cache-control', 'no-store').set('retry-after', '60').json({ error: 'rate-limited' })
         return
       }
-      const key = await readPinKey(req.query as PinKeyInput, findConfiguredChain)
+      const key = readPinKey(req.query as PinKeyInput, findConfiguredChain)
       if (!key.ok) {
         res.status(400).set('cache-control', 'no-store').json({ error: key.error })
         return
@@ -179,7 +177,7 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
         res.status(429).set('cache-control', 'no-store').set('retry-after', '60').json({ error: 'rate-limited' })
         return
       }
-      const key = await readPinKey((req.body ?? {}) as PinKeyInput, findConfiguredChain)
+      const key = readPinKey((req.body ?? {}) as PinKeyInput, findConfiguredChain)
       if (!key.ok) {
         res.status(400).set('cache-control', 'no-store').json({ error: key.error })
         return
@@ -244,7 +242,7 @@ export const createAccountPinsRouter = (options: AccountPinsRouterOptions): Rout
     nextOnError(async (req, res) => {
       const walletAddress = await requireSignedInWallet(options.getStore, req.headers.cookie, res)
       if (walletAddress === null) return
-      const key = await readPinKey(req.params as PinKeyInput, findConfiguredChain)
+      const key = readPinKey(req.params as PinKeyInput, findConfiguredChain)
       if (!key.ok) {
         res.status(400).set('cache-control', 'no-store').json({ error: key.error })
         return

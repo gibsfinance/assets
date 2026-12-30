@@ -97,7 +97,7 @@ test('signs in, tops up, pins a contract, and charges each day once', async ({ p
 
   // 4. Preview the contract on the chain stub.
   await page.getByRole('button', { name: 'Ethereum', exact: true }).click()
-  await page.getByRole('menuitemradio', { name: 'Base Sepolia' }).click()
+  await page.getByRole('menuitemradio', { name: 'Base Sepolia', exact: true }).click()
   await page.locator('#pin-address').fill(CONTRACT)
   await expect(page.getByText('ERC-721', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
   await expect(page.getByRole('button', { name: /^Pin for .+ a day$/ })).toBeEnabled()
