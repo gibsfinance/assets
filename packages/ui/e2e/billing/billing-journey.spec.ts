@@ -7,7 +7,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { installTestWallet } from './test-wallet'
 
 /** The served server on this machine, started by run-billing-journey.mjs. */
-const API = 'http://localhost:3456'
+const API = `http://localhost:${process.env.BILLING_SERVER_PORT || 3456}`
 /** A contract the chain stub answers as an ERC-721 named "Test Collection". */
 const CONTRACT = '0x2222222222222222222222222222222222222222'
 const TOP_UP_DOLLARS = 10
@@ -91,7 +91,7 @@ test('signs in, tops up, pins a contract, and charges each day once', async ({ p
   expect(afterTopUp.balanceMicroDollars).toBe(TOP_UP_DOLLARS * MICRO_DOLLARS_PER_DOLLAR)
   const topUpRow = afterTopUp.rows.find((row) => row.kind === 'top-up')
   expect(topUpRow?.chain).toBe('eip155:84532')
-  await expect(page.getByText('Top-up', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText(/^Top-up, /).first()).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText('Base Sepolia').first()).toBeVisible({ timeout: 15_000 })
   await shot(page, '03-top-up')
 
@@ -107,7 +107,7 @@ test('signs in, tops up, pins a contract, and charges each day once', async ({ p
   await page.getByRole('button', { name: /^Pin for .+ a day$/ }).click()
   const row = page.getByRole('listitem').filter({ hasText: 'Test Collection' })
   await expect(row).toBeVisible()
-  await expect(row.getByText('ERC-721', { exact: true })).toBeVisible()
+  await expect(row.getByText('Base Sepolia · ERC-721', { exact: true })).toBeVisible()
   const [pin] = await readPins(page)
   expect(pin.name).toBe('Test Collection')
   const charge = (await readLedger(page)).rows.find((entry) => entry.kind === 'charge')

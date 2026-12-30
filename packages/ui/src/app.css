@@ -371,3 +371,15 @@ body {
     transform: translateY(6%);
   }
 }
+
+/* The incoming picture of a signed-out grid tile rises and fades in over the picture it replaces (450 ms). */
+@keyframes mosaic-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

@@ -23,6 +23,8 @@ export type PinPreviewState =
 /** The add form's state: the preview of the typed contract, the pin in progress, and any refusal. */
 export type AddContractFormProps = {
   preview: PinPreviewState
+  /** The payment network's name. Shown so a person sees that the pin chain and the payment chain are separate. */
+  paymentNetworkName?: string
   pending: boolean
   error: string | null
   onDraftChange: (draft: PinDraft | null) => void
@@ -103,7 +105,14 @@ function PreviewPanel({ preview, draft }: { preview: PinPreviewState; draft: Pin
  *
  * @param props - The preview, the pin's state, and the handlers.
  */
-export default function AddContractForm({ preview, pending, error, onDraftChange, onSubmit }: AddContractFormProps) {
+export default function AddContractForm({
+  preview,
+  pending,
+  error,
+  onDraftChange,
+  onSubmit,
+  paymentNetworkName,
+}: AddContractFormProps) {
   const [chainId, setChainId] = useState(DEFAULT_CHAIN_ID)
   const [address, setAddress] = useState('')
   const problem = contractAddressProblem(address)
@@ -127,6 +136,11 @@ export default function AddContractForm({ preview, pending, error, onDraftChange
               onDraftChange(pinDraftFrom(nextChainId, address))
             }}
           />
+          {paymentNetworkName !== undefined && (
+            <p className="max-w-xs text-sm text-content-muted">
+              The chain is where the contract lives. Payments settle on {paymentNetworkName}, a separate choice.
+            </p>
+          )}
         </div>
         <div className="flex flex-col gap-2">
           <label htmlFor="pin-address" className="text-sm text-content-muted">

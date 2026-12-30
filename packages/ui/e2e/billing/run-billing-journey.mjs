@@ -18,7 +18,7 @@ const serverRoot = path.resolve(uiRoot, '../server')
 const PG_CONTAINER = 'gib-e2e-pg'
 // BILLING_PG_PORT and BILLING_RPC_PORT move the two ports when a machine already uses them (CI does not need to).
 const PG_PORT = Number(process.env.BILLING_PG_PORT) || 54335
-const SERVER_PORT = 3456
+const SERVER_PORT = Number(process.env.BILLING_SERVER_PORT) || 3456
 const FACILITATOR_PORT = 4402
 const RPC_PORT = Number(process.env.BILLING_RPC_PORT) || 8545
 const UI_PORT = 5299
