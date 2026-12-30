@@ -116,7 +116,11 @@ export default defineConfig(({ isSsrBuild }) => ({
   },
   preview: {
     // DEMO_ALLOWED_HOST: the tailnet name the billing demo is served under.
-    allowedHosts: ['gib.show', 'staging.gib.show', ...(process.env.DEMO_ALLOWED_HOST ? [process.env.DEMO_ALLOWED_HOST] : [])],
+    allowedHosts: [
+      'gib.show',
+      'staging.gib.show',
+      ...(process.env.DEMO_ALLOWED_HOST ? [process.env.DEMO_ALLOWED_HOST] : []),
+    ],
   },
   build: {
     // The server bundle is a build input, not a site: it needs none of the public files.
