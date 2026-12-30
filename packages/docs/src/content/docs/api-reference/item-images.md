@@ -35,6 +35,20 @@ Gib keeps two kinds of stored picture. Both are kept in the image store, and a s
 
 Settings are listed in [Configuration](/self-hosting/configuration/#item-pictures).
 
+## Solana NFTs
+
+`GET /image/solana-501/:mint/item` returns the picture of one Solana NFT. The mint is a base58 address of 32 bytes, and the route answers a malformed one with 400 before any RPC call.
+
+The route has three parts because of two facts. The two-part path `/image/solana-501/:mint` is already the token logo route, so a Solana NFT picture needs a third part to avoid it. A Solana NFT is one mint and has no token number, so the third part is the word `item` and not a number. A number would suggest a series of items that a mint does not have.
+
+The picture is found in three steps. The mint's Token-2022 metadata extension gives the metadata address, or, when the mint has none, its Metaplex metadata account gives it. The metadata document is read through the project fetch, which applies the IPFS gateways and the private address guard, and its `image` names the picture. The picture goes through the same sanitizer, size limits, budgets, gate, stored copy and cache lifetimes as an EVM item. A mint whose record names no metadata answers 404 with reason `no-token-metadata`, kept for ten minutes.
+
+Each request that is not already stored asks the RPC once, at `SOLANA_RPC_URL`. A failed RPC call answers 503 with `Retry-After: 2`. Valve's proxy is not used for Solana, because valve has not confirmed that it serves Solana.
+
+A stored Solana picture is kept under chain 501, which no viem chain uses. Its contract is the mint's 32 bytes as lowercase hex, and its token number is 0. That fits the existing stored-picture table, so no migration was needed.
+
+Not built: pinning a whole Solana collection. Listing a collection's items needs the Metaplex digital asset API, which plain Solana RPC does not provide.
+
 ## Invalidation
 
 The collector reads the event logs of each chain that has stored items, for those contracts only, once per collection pass. It forgets a stored picture when one of these events names it:
