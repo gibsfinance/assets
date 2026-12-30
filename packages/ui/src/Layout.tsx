@@ -16,11 +16,17 @@ export function Layout() {
               className="font-heading text-2xl font-bold text-gradient-brand hover:opacity-80 transition-opacity">
               Gib.Show
             </Link>
-            <div className="flex items-center gap-4">
+            {/* Below sm the docs link gives way to Account; the home page links to the docs. */}
+            <div className="flex items-center gap-3 sm:gap-4">
               <Link
                 to="/docs"
-                className="text-sm font-medium text-content-subtle hover:text-accent-content transition-colors">
+                className="hidden sm:inline text-sm font-medium text-content-subtle hover:text-accent-content transition-colors">
                 Docs
+              </Link>
+              <Link
+                to="/account"
+                className="text-sm font-medium text-content-subtle hover:text-accent-content transition-colors">
+                Account
               </Link>
               <Link
                 to="/studio"
