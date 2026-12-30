@@ -61,7 +61,18 @@ process.on('SIGTERM', stop)
 spawnSync('docker', ['rm', '-f', PG], { stdio: 'ignore' })
 execFileSync(
   'docker',
-  ['run', '-d', '--rm', '--name', PG, '-e', `POSTGRES_PASSWORD=${PG_PASSWORD}`, '-p', `127.0.0.1:${PG_PORT}:5432`, 'postgres:16'],
+  [
+    'run',
+    '-d',
+    '--rm',
+    '--name',
+    PG,
+    '-e',
+    `POSTGRES_PASSWORD=${PG_PASSWORD}`,
+    '-p',
+    `127.0.0.1:${PG_PORT}:5432`,
+    'postgres:16',
+  ],
   {
     stdio: 'ignore',
   },
