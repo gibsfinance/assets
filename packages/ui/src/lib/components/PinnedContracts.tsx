@@ -32,14 +32,14 @@ export function PreviewImage({
   tokenNumber: number
 }) {
   const [failed, setFailed] = useState(false)
-  if (failed) return <span aria-hidden="true" className="size-14 rounded-lg bg-surface-control" />
+  if (failed) return <span aria-hidden="true" className="size-[34px] rounded-lg bg-surface-control" />
   return (
     <img
       src={getApiUrl(`/image/${chainId}/${address}/${tokenNumber}`)}
       alt=""
       loading="lazy"
       onError={() => setFailed(true)}
-      className="size-14 rounded-lg bg-surface-control object-cover"
+      className="size-[34px] rounded-lg bg-surface-control object-cover"
     />
   )
 }
@@ -53,6 +53,15 @@ function Stat({ label, children }: { label: string; children: string }) {
     </div>
   )
 }
+
+/**
+ * The muted line under a pinned collection's name: its chain, then its token standard when one is recorded.
+ *
+ * @param pin - The pin to describe.
+ * @returns For example `Ethereum · ERC-721`.
+ */
+export const pinSubtitle = (pin: Pin): string =>
+  pin.standard === null ? pinChainName(pin.chainId) : `${pinChainName(pin.chainId)} · ${standardName(pin.standard)}`
 
 /**
  * The part of a pin a person opens on purpose: its address, standard, stored figures, and removal. Removing takes
@@ -112,37 +121,36 @@ function PinDetails({ pin, removing, onRemove }: { pin: Pin; removing: boolean; 
 }
 
 /**
- * One pinned contract, at a glance: its item pictures, name, chain and cost a day. Its address, stored figures and
- * removal sit behind a details disclosure.
+ * One pinned collection. The row shows three item pictures, the name, the chain and standard, and the cost a day. The
+ * whole row opens its details: address, stored figures, and removal.
  *
  * @param props - The pin, whether its removal is running, and the handler for the second step.
  */
 function PinRow({ pin, removing, onRemove }: { pin: Pin; removing: boolean; onRemove: () => void }) {
   return (
-    <li className="flex flex-col py-5">
-      <div className="flex items-center gap-4">
-        <div className="flex shrink-0 gap-2" aria-hidden="true">
-          {PREVIEW_TOKEN_NUMBERS.map((tokenNumber) => (
-            <PreviewImage key={tokenNumber} chainId={pin.chainId} address={pin.address} tokenNumber={tokenNumber} />
-          ))}
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span
-            className={
-              pin.name === null
-                ? 'min-w-0 truncate font-mono text-content-strong'
-                : 'min-w-0 truncate font-medium text-content-strong'
-            }>
-            {pin.name ?? truncateAddress(pin.address)}
+    <li>
+      <details className="group">
+        <summary className="flex cursor-pointer list-none items-center gap-4 rounded-md py-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          <div className="flex shrink-0 gap-1.5" aria-hidden="true">
+            {PREVIEW_TOKEN_NUMBERS.map((tokenNumber) => (
+              <PreviewImage key={tokenNumber} chainId={pin.chainId} address={pin.address} tokenNumber={tokenNumber} />
+            ))}
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span
+              className={
+                pin.name === null
+                  ? 'min-w-0 truncate font-mono text-content-strong'
+                  : 'min-w-0 truncate font-bold text-content-strong'
+              }>
+              {pin.name ?? truncateAddress(pin.address)}
+            </span>
+            <span className="text-sm text-content-muted">{pinSubtitle(pin)}</span>
+          </div>
+          <span className="whitespace-nowrap text-sm tabular-nums text-content-muted">
+            {`${formatCost(pin.dailyCostMicroDollars)} a day ›`}
           </span>
-          <span className="text-sm text-content-muted">{pinChainName(pin.chainId)}</span>
-        </div>
-        <span className="whitespace-nowrap font-medium tabular-nums text-content-body">
-          {`${formatCost(pin.dailyCostMicroDollars)} a day`}
-        </span>
-      </div>
-      <details className="group text-sm text-content-muted">
-        <summary className="mt-3 w-fit cursor-pointer list-none rounded-md hover:text-content-body">Details</summary>
+        </summary>
         <PinDetails pin={pin} removing={removing} onRemove={onRemove} />
       </details>
     </li>
@@ -150,19 +158,19 @@ function PinRow({ pin, removing, onRemove }: { pin: Pin; removing: boolean; onRe
 }
 
 /**
- * The account's pinned contracts. Each row shows its item pictures, name, chain and cost a day.
+ * The account's pinned collections. Each row shows its item pictures, name, chain and standard, and cost a day.
  *
  * @param props - The list's state and the handler that removes a pin.
  */
 export default function PinnedContracts(props: PinnedContractsProps) {
-  if (props.status === 'loading') return <p className="text-content-subtle">Loading your pinned contracts…</p>
+  if (props.status === 'loading') return <p className="text-content-subtle">Loading your pinned collections…</p>
   if (props.status === 'error')
     return (
       <p role="alert" className="text-danger-strong">
-        Your pinned contracts could not be loaded. Reload the page to try again.
+        Your pinned collections could not be loaded. Reload the page to try again.
       </p>
     )
-  if (props.pins.length === 0) return <p className="text-content-muted">No contracts pinned yet.</p>
+  if (props.pins.length === 0) return <p className="text-content-muted">No collections pinned yet.</p>
   return (
     <div className="flex flex-col gap-4">
       <ul className="flex flex-col divide-y divide-border-subtle">

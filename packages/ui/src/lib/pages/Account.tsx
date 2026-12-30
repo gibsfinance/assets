@@ -60,7 +60,7 @@ const overviewState = (
   ledger: UseQueryResult<Ledger | null>,
   pins: UseQueryResult<Pin[]>,
   usage: UseQueryResult<UsageDay[]>,
-  topUp: ReactNode,
+  topUp: { action: ReactNode; form: ReactNode },
 ): OverviewPanelProps => {
   if (ledger.isError || pins.isError || usage.isError) return { status: 'error' }
   if (!ledger.data || !pins.data || !usage.data) return { status: 'loading' }
@@ -70,7 +70,8 @@ const overviewState = (
     balanceMicroDollars: ledger.data.balanceMicroDollars,
     dailyCostMicroDollars,
     usageDays: usage.data,
-    topUp,
+    action: topUp.action,
+    topUp: topUp.form,
   }
 }
 
@@ -189,7 +190,11 @@ export default function Account() {
       await switchWalletChain(ethereum, billing.data?.network.chainId)
       return requestTopUp(await createPaymentFetch(ethereum, { maxDollars: dollars }), dollars)
     },
-    onSuccess: refreshAccount,
+    onSuccess: () => {
+      // Keep the form open after a payment, so its notice stays on screen.
+      setTopUpOpen(true)
+      void refreshAccount()
+    },
   })
 
   const addError = add.isError ? describeAccountError(add.error) : addRefusalMessage(add.data)
@@ -216,9 +221,9 @@ export default function Account() {
       : ledgerState
   const balanceEmpty = ledger.data?.balanceMicroDollars === 0
   const topUpShown = topUpOpen || balanceEmpty
-  const topUpView = topUpShown ? (
+  const topUpForm = topUpShown ? (
     <div className="flex flex-col gap-4">
-      <h3 className="font-heading text-lg font-semibold text-content-strong">Add credit</h3>
+      <h3 className="font-heading text-lg font-semibold text-content-strong">Top up</h3>
       <TopUpSection
         billing={billing}
         billingOff={topUp.data?.kind === 'billing-off'}
@@ -229,12 +234,13 @@ export default function Account() {
         onSubmit={(dollars) => topUp.mutate(dollars)}
       />
     </div>
-  ) : (
+  ) : undefined
+  const topUpButton = topUpShown ? undefined : (
     <button
       type="button"
       onClick={() => setTopUpOpen(true)}
-      className="w-fit rounded-md bg-accent px-4 py-2.5 font-medium text-black hover:bg-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-      Add credit
+      className="rounded-md bg-accent px-4 py-2.5 font-medium text-black hover:bg-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+      Top up
     </button>
   )
 
@@ -255,7 +261,7 @@ export default function Account() {
       )}
       {signedIn && session.data && (
         <>
-          <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle pb-6">
+          <header className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-col gap-1">
               <h1 className="font-heading text-3xl font-semibold text-content-strong">Your account</h1>
               <p className="font-mono text-sm text-content-muted">{truncateAddress(session.data.walletAddress)}</p>
@@ -267,18 +273,18 @@ export default function Account() {
               Sign out
             </button>
           </header>
-          <OverviewPanel {...overviewState(ledger, pins, usage, topUpView)} />
+          <OverviewPanel {...overviewState(ledger, pins, usage, { action: topUpButton, form: topUpForm })} />
           <section className="flex flex-col gap-6" aria-labelledby="pinned-heading">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <h2 id="pinned-heading" className="font-heading text-2xl font-semibold text-content-strong">
-                Pinned contracts
+                Pinned collections
               </h2>
               {!addShown && (
                 <button
                   type="button"
                   onClick={() => setAddOpen(true)}
-                  className="rounded-md bg-accent px-4 py-2.5 font-medium text-black hover:bg-accent-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-                  Pin a contract
+                  className="rounded-md border border-border-input px-3 py-2 text-content-control transition-colors hover:bg-surface-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                  + Pin a contract
                 </button>
               )}
             </div>

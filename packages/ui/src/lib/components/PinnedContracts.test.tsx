@@ -29,13 +29,13 @@ afterEach(cleanup)
 describe('PinnedContracts', () => {
   it('says the list is loading and shows a failure as an alert', () => {
     const { rerender } = render(<PinnedContracts status="loading" />)
-    expect(screen.getByText('Loading your pinned contracts…')).toBeTruthy()
+    expect(screen.getByText('Loading your pinned collections…')).toBeTruthy()
     rerender(<PinnedContracts status="error" />)
     expect(screen.getByRole('alert')).toHaveProperty('textContent', expect.stringContaining('could not be loaded'))
   })
   it('invites a first pin when nothing is pinned', () => {
     render(<PinnedContracts {...ready({ pins: [] })} />)
-    expect(screen.getByText(/No contracts pinned yet/)).toBeTruthy()
+    expect(screen.getByText(/No collections pinned yet/)).toBeTruthy()
   })
   it('shows the chain, the short address, the stats and the cost of each pin', () => {
     render(<PinnedContracts {...ready()} />)
@@ -45,7 +45,7 @@ describe('PinnedContracts', () => {
     expect(screen.getByText('1,234')).toBeTruthy()
     expect(screen.getByText('2.3 MB')).toBeTruthy()
     expect(screen.getByText('Never')).toBeTruthy()
-    expect(screen.getByText('$0.20 a day')).toBeTruthy()
+    expect(screen.getByText('$0.20 a day ›')).toBeTruthy()
   })
   it('shows the date of the last invalidation when there was one', () => {
     render(<PinnedContracts {...ready({ pins: [{ ...pin, lastInvalidatedAt: '2026-12-20T08:00:00Z' }] })} />)
@@ -63,7 +63,7 @@ describe('PinnedContracts', () => {
   it('asks twice before removing, and the second step removes the pin', () => {
     const onRemove = vi.fn()
     render(<PinnedContracts {...ready({ onRemove })} />)
-    fireEvent.click(screen.getByText('Details'))
+    fireEvent.click(screen.getByText(/a day ›/).closest('summary') as HTMLElement)
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     expect(screen.getByText(/Stop pinning 0x7e6E0F1d/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Stop pinning' }))
@@ -72,7 +72,7 @@ describe('PinnedContracts', () => {
   it('keeps the pin when the person changes their mind', () => {
     const onRemove = vi.fn()
     render(<PinnedContracts {...ready({ onRemove })} />)
-    fireEvent.click(screen.getByText('Details'))
+    fireEvent.click(screen.getByText(/a day ›/).closest('summary') as HTMLElement)
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     fireEvent.click(screen.getByRole('button', { name: 'Keep pinning' }))
     expect(onRemove).not.toHaveBeenCalled()
@@ -80,7 +80,7 @@ describe('PinnedContracts', () => {
   })
   it('disables the confirmation while this pin is being removed', () => {
     render(<PinnedContracts {...ready({ removingKey: `8453:${pin.address}` })} />)
-    fireEvent.click(screen.getByText('Details'))
+    fireEvent.click(screen.getByText(/a day ›/).closest('summary') as HTMLElement)
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     expect(screen.getByRole('button', { name: 'Stopping…' })).toHaveProperty('disabled', true)
     expect(screen.getByRole('button', { name: 'Keep pinning' })).toHaveProperty('disabled', true)

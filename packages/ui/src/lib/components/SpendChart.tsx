@@ -35,7 +35,7 @@ export default function SpendChart({ days }: SpendChartProps) {
         preserveAspectRatio="none"
         role="img"
         aria-label={`Balance and spend over ${formatDayCount(days.length)}. Peak balance ${peakBalance}. Peak spend ${peakSpend} in a day.`}
-        className="h-36 w-full overflow-visible">
+        className="h-20 w-full overflow-visible">
         <line x1={0} x2={CHART_WIDTH} y1={CHART_HEIGHT} y2={CHART_HEIGHT} className="stroke-border-subtle" />
         {chart.bars.map((bar) => (
           <rect key={bar.day} x={bar.x} y={bar.y} width={bar.width} height={bar.height} className="fill-surface-active">

@@ -23,7 +23,7 @@ afterEach(cleanup)
 describe('OverviewPanel', () => {
   it('says the balance is loading', () => {
     render(<OverviewPanel status="loading" />)
-    expect(screen.getByText('Loading your balance…')).toBeTruthy()
+    expect(screen.getByText('Loading your credit…')).toBeTruthy()
   })
   it('shows a failure as an alert', () => {
     render(<OverviewPanel status="error" />)
@@ -39,12 +39,11 @@ describe('OverviewPanel', () => {
       />,
     )
     expect(screen.getByText('$12.50')).toBeTruthy()
-    expect(screen.getByText('25 days')).toBeTruthy()
-    expect(screen.getByText('$0.50 a day')).toBeTruthy()
+    expect(screen.getByText('$0.50 a day · lasts about 25 days')).toBeTruthy()
     expect(screen.getByRole('img', { name: /Balance and spend over 3 days/ })).toBeTruthy()
     expect(screen.queryByRole('status')).toBeNull()
   })
-  it('replaces the chart with one sentence while there is too little history', () => {
+  it('draws no chart while there is too little history', () => {
     render(
       <OverviewPanel
         status="ready"
@@ -53,7 +52,6 @@ describe('OverviewPanel', () => {
         usageDays={[usageDay('2026-12-27', 12_500_000)]}
       />,
     )
-    expect(screen.getByText('The balance chart appears after 3 days of activity.')).toBeTruthy()
     expect(screen.queryByRole('img')).toBeNull()
   })
   it('starts the chart at the first day of activity, not at the first row', () => {
@@ -76,15 +74,11 @@ describe('OverviewPanel', () => {
       <OverviewPanel status="ready" balanceMicroDollars={2_000_000} dailyCostMicroDollars={500_000} usageDays={[]} />,
     )
     expect(screen.getByRole('status')).toHaveProperty('textContent', expect.stringContaining('Under 7 days left'))
-    expect(screen.getByText('4 days')).toBeTruthy()
+    expect(screen.getByText('$0.50 a day · lasts about 4 days')).toBeTruthy()
   })
   it('says there are no days to count when nothing is pinned', () => {
     render(<OverviewPanel status="ready" balanceMicroDollars={1_000_000} dailyCostMicroDollars={0} usageDays={[]} />)
     expect(screen.getByText('No pins yet')).toBeTruthy()
-  })
-  it('tells a new account with no balance what to do first', () => {
-    render(<OverviewPanel status="ready" balanceMicroDollars={0} dailyCostMicroDollars={0} usageDays={[]} />)
-    expect(screen.getByText('Add credit below, then pin a contract to store its item images.')).toBeTruthy()
   })
   it('places the top-up section inside the summary', () => {
     render(

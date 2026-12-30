@@ -1,4 +1,16 @@
 import { useEffect, useState } from 'react'
+import { decodePicture } from '../utils/decode-picture'
+import {
+  beginSwap,
+  finishSwap,
+  FADE_MS,
+  initialTiles,
+  startMosaicMotion,
+  tileCountFor,
+  TILE_COUNT,
+  type MosaicMotion,
+  type TileLayers,
+} from '../utils/mosaic-motion'
 
 /** What the sign-in panel shows: whether the wallet is being asked, and any error from the last try. */
 export type SignInPanelProps = {
@@ -10,18 +22,14 @@ export type SignInPanelProps = {
 /** The origin the mosaic pictures come from. Absolute, so the signed-out page shows the same pictures on any host. */
 const IMAGE_ORIGIN = 'https://gib.show'
 
-/** How long each tile shows one item before it cross-fades to the next. */
-const FLIP_MS = 4000
-
-/** Gap between one tile starting its cycle and the next, so the grid changes in a wave rather than all at once. */
-const STAGGER_MS = 450
+/** How the grid changes. `wave` sweeps a change left to right every few seconds; `scattered` changes one tile at a time. */
+export const MOSAIC_MOTION: MosaicMotion = 'wave'
 
 /** The query that asks the system for less motion. */
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 /**
- * The non-fungible token collections the mosaic shows, all on Ethereum. Each serves its first two items as a
- * picture (checked 2026-12-29). Moonbirds is left out: its items answered 404.
+ * The non-fungible token collections the mosaic shows, all on Ethereum. Moonbirds is left out: its items answered 404.
  */
 const MOSAIC_ADDRESSES = [
   '0xED5AF388653567Af2F388E6224dC7C4b3241C544',
@@ -32,27 +40,18 @@ const MOSAIC_ADDRESSES = [
   '0x5Af0D9827E0c53E4799BB226655A1de152A425a5',
 ] as const
 
-/**
- * The picture pair a tile cross-fades between: the first and second item of one collection.
- *
- * @param address - The collection's contract address.
- * @returns The two absolute item-picture addresses.
- */
-const pairFor = (address: string): readonly [string, string] => [
-  `${IMAGE_ORIGIN}/image/1/${address}/1`,
-  `${IMAGE_ORIGIN}/image/1/${address}/2`,
-]
+/** The item numbers offered per collection. Only the pictures that decode join the grid. */
+const ITEM_NUMBERS = [1, 2, 3, 4] as const
 
-/** Twelve tiles, the collections in turn, so no collection forms one block. */
-const MOSAIC_TILES = Array.from({ length: 12 }, (_, index) => ({
-  pair: pairFor(MOSAIC_ADDRESSES[index % MOSAIC_ADDRESSES.length]),
-  delayMs: index * STAGGER_MS,
-}))
+/** Every picture the grid may show, before the browser has checked it. */
+const MOSAIC_PICTURES: readonly string[] = MOSAIC_ADDRESSES.flatMap((address) =>
+  ITEM_NUMBERS.map((item) => `${IMAGE_ORIGIN}/image/1/${address}/${item}`),
+)
 
 /**
  * Whether the page may move on its own. Reduced motion, or a browser with no media query support, keeps the grid still.
  *
- * @returns True when the tiles may cycle.
+ * @returns True when the tiles may change.
  */
 export function useMotionAllowed(): boolean {
   const [allowed, setAllowed] = useState(false)
@@ -64,12 +63,79 @@ export function useMotionAllowed(): boolean {
 }
 
 /**
- * One picture of a tile. A picture that fails to load is removed, leaving the tile's plain background.
+ * Loads every candidate picture once and keeps those that decode, in their order. The grid cycles only through these.
+ *
+ * @returns The pictures that loaded. Empty until the check ends.
+ */
+function useLoadedPictures(): readonly string[] {
+  const [loaded, setLoaded] = useState<readonly string[]>([])
+  useEffect(() => {
+    void Promise.all(MOSAIC_PICTURES.map(async (src) => ((await decodePicture(src)) ? src : null))).then((results) => {
+      setLoaded(results.filter((src): src is string => src !== null))
+    })
+  }, [])
+  return loaded
+}
+
+/**
+ * The picture index each tile shows. Each change moves one tile to a picture no other tile shows. Nothing moves unless
+ * `animate` is true.
+ *
+ * @param animate - Whether the grid may move.
+ * @param loaded - The pictures that loaded.
+ * @returns The picture index of each tile.
+ */
+function useMosaicTiles(animate: boolean, loaded: readonly string[]): readonly number[] {
+  const [tiles, setTiles] = useState<readonly number[]>([])
+  useEffect(() => {
+    setTiles(initialTiles(loaded.length))
+  }, [loaded])
+  useEffect(() => {
+    if (!animate) return undefined
+    return startMosaicMotion({
+      motion: MOSAIC_MOTION,
+      poolSize: loaded.length,
+      tileCount: tileCountFor(loaded.length),
+      update: setTiles,
+      random: Math.random,
+    })
+  }, [animate, loaded])
+  return tiles
+}
+
+/**
+ * One tile of the grid. The picture on show stays opaque. A new picture is decoded first; once it decodes, it rises
+ * over the shown one, and then it becomes the one on show. A picture that will not decode is skipped.
+ *
+ * @param props.src - The picture the tile should show.
+ */
+function MosaicTile({ src }: { src: string }) {
+  const [layers, setLayers] = useState<TileLayers>({ shown: src, incoming: null })
+  useEffect(() => {
+    void decodePicture(src).then((ready) => {
+      if (ready) setLayers((current) => beginSwap(current, src))
+    })
+  }, [src])
+  useEffect(() => {
+    if (layers.incoming === null) return undefined
+    const timer = setTimeout(() => setLayers(finishSwap), FADE_MS)
+    return () => clearTimeout(timer)
+  }, [layers.incoming])
+  return (
+    <span className="relative aspect-square overflow-hidden rounded-lg bg-surface-control">
+      <TilePicture src={layers.shown} rising={false} />
+      {layers.incoming !== null && <TilePicture key={layers.incoming} src={layers.incoming} rising />}
+    </span>
+  )
+}
+
+/**
+ * One picture layer of a tile. A picture that fails to load is removed, leaving the tile's plain background.
  *
  * @param props.src - The absolute item-picture address.
- * @param props.visible - Whether this picture is the one showing.
+ * @param props.rising - Whether this layer is the new picture rising over the shown one.
  */
-function TilePicture({ src, visible }: { src: string; visible: boolean }) {
+function TilePicture({ src, rising }: { src: string; rising: boolean }) {
   const [failed, setFailed] = useState(false)
   if (failed) return null
   return (
@@ -78,57 +144,21 @@ function TilePicture({ src, visible }: { src: string; visible: boolean }) {
       alt=""
       loading="lazy"
       onError={() => setFailed(true)}
-      className={`absolute inset-0 size-full object-cover transition-opacity duration-700 ${visible ? 'opacity-100' : 'opacity-0'}`}
+      className={`absolute inset-0 size-full object-cover ${rising ? 'animate-[mosaic-rise_450ms_ease-out_both]' : ''}`}
     />
   )
 }
 
 /**
- * One tile of the mosaic. When motion is allowed it cross-fades between its two pictures every `FLIP_MS`, after its
- * stagger delay. Otherwise it shows the first picture and never moves.
- *
- * @param props.pair - The two item pictures the tile alternates between.
- * @param props.delayMs - How long to wait before the tile's first change.
- * @param props.animate - Whether the tile may change.
- */
-function MosaicTile({
-  pair,
-  delayMs,
-  animate,
-}: {
-  pair: readonly [string, string]
-  delayMs: number
-  animate: boolean
-}) {
-  const [second, setSecond] = useState(false)
-  useEffect(() => {
-    if (!animate) return undefined
-    let interval: ReturnType<typeof setInterval> | undefined
-    const start = setTimeout(() => {
-      interval = setInterval(() => setSecond((current) => !current), FLIP_MS)
-    }, delayMs)
-    return () => {
-      clearTimeout(start)
-      clearInterval(interval)
-    }
-  }, [animate, delayMs])
-  return (
-    <span className="relative aspect-square overflow-hidden rounded-lg bg-surface-control">
-      <TilePicture src={pair[0]} visible={!second} />
-      <TilePicture src={pair[1]} visible={second} />
-    </span>
-  )
-}
-
-/**
  * The first thing a visitor sees: what gib.show is, what pinning buys, then the button that connects a wallet.
- * The mosaic beside it is real item pictures from the collections, each tile changing item in turn, so the grid
- * shows that the images load at once. Reduced motion keeps the grid still.
+ * The grid beside it is real item pictures from the collections. Reduced motion keeps the grid still.
  *
  * @param props - The panel's state and its sign-in handler.
  */
 export default function SignInPanel({ pending, error, onSignIn }: SignInPanelProps) {
   const animate = useMotionAllowed()
+  const loaded = useLoadedPictures()
+  const tiles = useMosaicTiles(animate, loaded)
   return (
     <section className="grid gap-12 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-center">
       <div className="flex flex-col gap-8">
@@ -158,9 +188,12 @@ export default function SignInPanel({ pending, error, onSignIn }: SignInPanelPro
       </div>
       <div aria-hidden="true" className="overflow-hidden rounded-2xl bg-surface-inset p-3 md:p-4">
         <div className="grid grid-cols-4 gap-2 md:gap-3">
-          {MOSAIC_TILES.map((tile) => (
-            <MosaicTile key={tile.pair[0]} pair={tile.pair} delayMs={tile.delayMs} animate={animate} />
-          ))}
+          {Array.from({ length: TILE_COUNT }, (_, tile) => {
+            const pictureIndex = tiles[tile]
+            if (pictureIndex === undefined)
+              return <span key={tile} className="aspect-square rounded-lg bg-surface-control" />
+            return <MosaicTile key={tile} src={loaded[pictureIndex]} />
+          })}
         </div>
       </div>
     </section>

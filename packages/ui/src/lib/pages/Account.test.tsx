@@ -183,18 +183,18 @@ describe('Account page, signed out', () => {
 })
 
 /** The top-up section sits behind its button until the person opens it. */
-const openTopUp = async () => fireEvent.click(await screen.findByRole('button', { name: 'Add credit' }))
+const openTopUp = async () => fireEvent.click(await screen.findByRole('button', { name: 'Top up' }))
 
 /** The contract address field. The pin form sits behind its button once contracts are pinned. */
 const pinAddressField = async () => {
-  const opener = await screen.findByRole('button', { name: 'Pin a contract' }).catch(() => null)
+  const opener = await screen.findByRole('button', { name: '+ Pin a contract' }).catch(() => null)
   if (opener) fireEvent.click(opener)
   return screen.findByLabelText('Contract address')
 }
 
 /** The remove control, opened from its contract's details first. */
 const openRemove = async () => {
-  fireEvent.click(await screen.findByText('Details'))
+  fireEvent.click((await screen.findByText(/a day ›/)).closest('summary') as HTMLElement)
   return screen.findByRole('button', { name: 'Remove' })
 }
 
@@ -204,11 +204,11 @@ describe('Account page, signed in', () => {
     renderPage()
     expect(await screen.findByText('0x11111111...111111')).toBeTruthy()
     expect(await screen.findByText('$12.50')).toBeTruthy()
-    expect(screen.getByText('25 days')).toBeTruthy()
-    expect(screen.getAllByText('Base').length).toBeGreaterThan(0)
+    expect(screen.getByText(/lasts about 25 days/)).toBeTruthy()
+    expect(screen.getAllByText(/Base/).length).toBeGreaterThan(0)
     expect(screen.getByText('0x7e6E0F1d...e6F708')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add credit' })).toBeTruthy()
-    expect(screen.getAllByText('Base')[0]).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Top up' })).toBeTruthy()
+    expect(screen.getAllByText(/Base/)[0]).toBeTruthy()
   })
   it('shows the loading states while the account reads', async () => {
     stubRoutes({
@@ -217,8 +217,8 @@ describe('Account page, signed in', () => {
       'GET /account/ledger': () => new Promise<Response>(() => {}),
     })
     renderPage()
-    expect(await screen.findByText('Loading your pinned contracts…')).toBeTruthy()
-    expect(screen.getByText('Loading your balance…')).toBeTruthy()
+    expect(await screen.findByText('Loading your pinned collections…')).toBeTruthy()
+    expect(screen.getByText('Loading your credit…')).toBeTruthy()
   })
   it('shows the overview, pins and ledger as failed when their reads fail', async () => {
     stubRoutes({
@@ -229,9 +229,9 @@ describe('Account page, signed in', () => {
     })
     renderPage()
     expect(
-      await screen.findByText('Your pinned contracts could not be loaded. Reload the page to try again.'),
+      await screen.findByText('Your pinned collections could not be loaded. Reload the page to try again.'),
     ).toBeTruthy()
-    expect(screen.getByText('Your balance could not be loaded. Reload the page to try again.')).toBeTruthy()
+    expect(screen.getByText('Your credit could not be loaded. Reload the page to try again.')).toBeTruthy()
     expect(screen.getByText('The ledger could not be loaded.')).toBeTruthy()
   })
   it('says billing is off, from the status, and shows no top-up form', async () => {
@@ -298,7 +298,7 @@ describe('Account page, signed in', () => {
     renderPage()
     fireEvent.click(await openRemove())
     fireEvent.click(await screen.findByRole('button', { name: 'Stop pinning' }))
-    expect(await screen.findByText(/No contracts pinned yet/)).toBeTruthy()
+    expect(await screen.findByText(/No collections pinned yet/)).toBeTruthy()
   })
   it('shows a refused removal', async () => {
     stubRoutes({ ...signedInRoutes(), [`DELETE /account/pins/8453/${CONTRACT}`]: json(404) })
