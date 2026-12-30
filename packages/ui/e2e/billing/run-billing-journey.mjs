@@ -79,7 +79,7 @@ const main = async () => {
       '-e',
       'POSTGRES_PASSWORD=test',
       '-p',
-      `${PG_PORT}:5432`,
+      `127.0.0.1:${PG_PORT}:5432`,
       'postgres:16',
     ],
     { stdio: 'ignore' },

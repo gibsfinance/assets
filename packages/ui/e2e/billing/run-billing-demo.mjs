@@ -3,6 +3,7 @@
 // Real wallet sign-in and real chain reads; payments go to a fake facilitator, so no money moves.
 // The interface is served at https://<this machine>.ts.net through `tailscale serve`.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import process from 'node:process'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 
@@ -18,6 +19,8 @@ const PG_PORT = 54340
 const SERVER_PORT = 3456 // the interface's dev proxy points here
 const FACILITATOR_PORT = 4403
 const UI_PORT = 5300
+// A fresh password each run, and the port published on loopback only: the stack runs for hours on a shared network.
+const PG_PASSWORD = randomBytes(16).toString('hex')
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const waitFor = async (check, what, ms) => {
@@ -33,7 +36,7 @@ const env = { ...process.env, PORT: String(SERVER_PORT) }
 delete env.PUBLIC_BASE_URL
 delete env.BASE_URL
 Object.assign(env, {
-  DATABASE_URL: `postgres://postgres:test@127.0.0.1:${PG_PORT}/postgres`,
+  DATABASE_URL: `postgres://postgres:${PG_PASSWORD}@127.0.0.1:${PG_PORT}/postgres`,
   ROOT_URI: `https://${HOST}`,
   BILLING_PAY_TO: privateKeyToAccount(generatePrivateKey()).address,
   BILLING_NETWORK: 'base-sepolia',
@@ -58,7 +61,7 @@ process.on('SIGTERM', stop)
 spawnSync('docker', ['rm', '-f', PG], { stdio: 'ignore' })
 execFileSync(
   'docker',
-  ['run', '-d', '--rm', '--name', PG, '-e', 'POSTGRES_PASSWORD=test', '-p', `${PG_PORT}:5432`, 'postgres:16'],
+  ['run', '-d', '--rm', '--name', PG, '-e', `POSTGRES_PASSWORD=${PG_PASSWORD}`, '-p', `127.0.0.1:${PG_PORT}:5432`, 'postgres:16'],
   {
     stdio: 'ignore',
   },
