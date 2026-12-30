@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { answerItemPicture, getItemImage } from './item-handlers'
+import { answerItemPicture, getItemImage, getSolanaItemImage } from './item-handlers'
 
 // A PNG signature followed by filler, so the format is read from the bytes.
 const PNG_BYTES = Buffer.from('89504e470d0a1a0a6e6f', 'hex')
@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   gateFull: { value: false },
   placeFree: { value: true },
   fetchMetadataText: vi.fn(),
+  metadataAddresses: vi.fn(),
   shed: Symbol('remote-image-shed'),
 }))
 
@@ -37,6 +38,8 @@ vi.mock('../../item-image/item-metadata', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../item-image/item-metadata')>()),
   fetchMetadataText: mocks.fetchMetadataText,
 }))
+
+vi.mock('../../collect/solana-metadata-image', () => ({ metadataAddressesByMint: mocks.metadataAddresses }))
 
 vi.mock('./concurrency-gate', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./concurrency-gate')>()
@@ -154,8 +157,8 @@ describe('getItemImage', () => {
     expect(mocks.read).not.toHaveBeenCalled()
   })
 
-  it('answers 404 for a chain that is not configured', async () => {
-    const { res } = await run({ chainId: '999', address: ADDRESS, tokenNumber: '1' })
+  it('answers 404 for a chain id viem does not know', async () => {
+    const { res } = await run({ chainId: '987654321', address: ADDRESS, tokenNumber: '1' })
     expect(res.statusCode).toBe(404)
     expect(res.body).toEqual({ error: 'unsupported-chain' })
   })
@@ -347,5 +350,82 @@ describe('item gate sizing', () => {
     // One caller can never hold every place.
     expect(ITEM_PLACES_PER_CALLER).toBeLessThan(ITEM_CONCURRENCY * (1 + GATE_QUEUE_PER_SLOT))
     expect(ITEM_RUNNING_PER_CALLER).toBeLessThan(ITEM_CONCURRENCY)
+  })
+})
+
+describe('getItemChains', () => {
+  it('answers the chain list as JSON, valve-served chains first, with a cache lifetime', async () => {
+    const { getItemChains } = await import('./item-handlers')
+    const headers: Record<string, string> = {}
+    let body: unknown
+    const res = {
+      setHeader: (name: string, value: string) => (headers[name.toLowerCase()] = value),
+      json: (value: unknown) => (body = value),
+    } as unknown as Response
+    getItemChains({} as Request, res, vi.fn())
+    expect(headers['cache-control']).toMatch(/^public, max-age=\d+$/)
+    expect(body).toEqual(expect.arrayContaining([{ id: 1, name: 'Ethereum', testnet: false }]))
+    expect((body as { id: number }[])[0]?.id).toBe(1)
+  })
+})
+
+describe('getSolanaItemImage', () => {
+  // Three real 32-byte mints, one per test, so each test's answers are not remembered by another.
+  const TOKEN_PROGRAM_MINT = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
+  const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112'
+  const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
+  const solanaRequest = (mint: string) =>
+    ({ params: { mint }, headers: {}, ip: PUBLIC_CALLER }) as unknown as Request<{ mint: string }>
+  const runSolana = async (mint: string) => {
+    const res = fakeResponse()
+    await getSolanaItemImage(solanaRequest(mint), res as unknown as Response, vi.fn() as unknown as NextFunction)
+    return res
+  }
+
+  it('refuses a mint that is not 32 bytes of base58, before any RPC call', async () => {
+    const res = await runSolana('not-a-mint-0OIl')
+    expect(res.statusCode).toBe(400)
+    expect(res.body).toEqual({ error: 'invalid-item-address' })
+    expect(mocks.metadataAddresses).not.toHaveBeenCalled()
+  })
+
+  it('sends the stored copy without asking the RPC or the metadata', async () => {
+    storeMocks.serveStored.mockResolvedValueOnce({ mediaType: 'image/png', bytes: PNG_BYTES })
+    const res = await runSolana(USDC_MINT)
+    expect(res.body).toEqual(PNG_BYTES)
+    expect(storeMocks.serveStored).toHaveBeenCalledWith(
+      expect.objectContaining({ chainId: 501, tokenNumber: 0n, address: expect.stringMatching(/^0x[0-9a-f]{64}$/) }),
+    )
+    expect(mocks.metadataAddresses).not.toHaveBeenCalled()
+  })
+
+  it('reads the metadata address of the mint, follows its document, and offers the picture to the store', async () => {
+    mocks.metadataAddresses.mockResolvedValueOnce(new Map([[TOKEN_PROGRAM_MINT, 'https://meta.example/mint.json']]))
+    mocks.fetchMetadataText.mockResolvedValueOnce('{"image":"https://img.example/mint.png"}')
+    mocks.loaderLoad.mockResolvedValueOnce(PNG_BYTES)
+    const res = await runSolana(TOKEN_PROGRAM_MINT)
+    expect(res.statusCode).toBe(200)
+    expect(res.getHeader('content-type')).toBe('image/png')
+    expect(res.getHeader('cache-control')).toBe('public, max-age=300')
+    expect(res.body).toEqual(PNG_BYTES)
+    expect(mocks.metadataAddresses).toHaveBeenCalledWith([TOKEN_PROGRAM_MINT], expect.anything(), expect.anything())
+    expect(storeMocks.offer).toHaveBeenCalledWith(
+      expect.objectContaining({ chainId: 501, tokenNumber: 0n }),
+      expect.objectContaining({ kind: 'image', mediaType: 'image/png' }),
+    )
+  })
+
+  it('answers 404 no-token-metadata for a mint whose record names no metadata', async () => {
+    mocks.metadataAddresses.mockResolvedValueOnce(new Map())
+    const res = await runSolana(WRAPPED_SOL_MINT)
+    expect(res.statusCode).toBe(404)
+    expect(res.body).toEqual({ error: 'not-found', reason: 'no-token-metadata' })
+  })
+
+  it('answers 503 when the RPC read fails', async () => {
+    mocks.metadataAddresses.mockRejectedValueOnce(new Error('rpc down'))
+    const res = await runSolana('11111111111111111111111111111111')
+    expect(res.statusCode).toBe(503)
+    expect(res.getHeader('retry-after')).toBe('2')
   })
 })

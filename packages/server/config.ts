@@ -159,6 +159,12 @@ const billing = readBillingSettings(process.env)
 const clientAddressHeader = process.env.CLIENT_ADDRESS_HEADER?.trim().toLowerCase() || undefined
 
 /**
+ * Key for valve.city's keyed RPC proxy (VALVE_RPC_KEY). Environment only. Never log it, and never put it in an error
+ * message: RPC addresses that carry it are kept out of every log line (`item-image/item-chain.ts`).
+ */
+const valveRpcKey = process.env.VALVE_RPC_KEY?.trim() || undefined
+
+/**
  * Item picture storage (`item-image/item-store.ts`). An item's picture is stored once its item was asked for more
  * than `itemHotRequestThreshold` times within `itemHotWindowMinutes`. Hot storage keeps `itemHotMaxItems` pictures and
  * `itemHotMaxBytes` bytes, and evicts the least recently requested while either is passed. A pinned contract's pictures are stored on first request and never
@@ -194,6 +200,7 @@ export default {
   etherscan,
   docsHostnames,
   clientAddressHeader,
+  valveRpcKey,
   billing,
   itemHotRequestThreshold,
   itemHotWindowMinutes,

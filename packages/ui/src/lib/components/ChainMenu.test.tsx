@@ -60,3 +60,67 @@ describe('ChainMenu', () => {
     expect(screen.getByRole('button', { name: 'Chain 999' })).toBeTruthy()
   })
 })
+
+describe('ChainMenu filter', () => {
+  it('narrows the chains by name and by id, ignoring case', () => {
+    renderMenu()
+    fireEvent.click(trigger())
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter chains' }), { target: { value: ' BAS ' } })
+    expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(['Base', 'Base Sepolia'])
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter chains' }), { target: { value: '369' } })
+    expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(['PulseChain'])
+  })
+
+  it('says so when nothing matches, and Enter does not pick or submit', () => {
+    const onSelect = vi.fn()
+    renderMenu(onSelect)
+    fireEvent.click(trigger())
+    const filter = screen.getByRole('searchbox', { name: 'Filter chains' })
+    fireEvent.change(filter, { target: { value: 'zzz' } })
+    expect(screen.getByText('No chain matches')).toBeTruthy()
+    expect(fireEvent.keyDown(filter, { key: 'Enter' })).toBe(false)
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('picks the first chain shown on Enter, and closes', () => {
+    const onSelect = vi.fn()
+    renderMenu(onSelect)
+    fireEvent.click(trigger())
+    const filter = screen.getByRole('searchbox', { name: 'Filter chains' })
+    fireEvent.change(filter, { target: { value: 'ethe' } })
+    fireEvent.keyDown(filter, { key: 'Enter' })
+    expect(onSelect).toHaveBeenCalledWith(1)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('moves from the filter to the first chain on ArrowDown', () => {
+    renderMenu()
+    fireEvent.click(trigger())
+    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Filter chains' }), { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getAllByRole('menuitemradio')[0])
+  })
+
+  it('closes from the filter on Escape and returns focus to the trigger', () => {
+    renderMenu()
+    fireEvent.click(trigger())
+    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Filter chains' }), { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it('ignores other keys in the filter and keeps the menu open', () => {
+    renderMenu()
+    fireEvent.click(trigger())
+    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Filter chains' }), { key: 'a' })
+    expect(screen.getByRole('menu')).toBeTruthy()
+  })
+
+  it('clears the filter when the menu closes by a blur outside', () => {
+    renderMenu()
+    fireEvent.click(trigger())
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter chains' }), { target: { value: 'base' } })
+    fireEvent.blur(screen.getByRole('searchbox', { name: 'Filter chains' }), { relatedTarget: document.body })
+    fireEvent.click(trigger())
+    expect((screen.getByRole('searchbox', { name: 'Filter chains' }) as HTMLInputElement).value).toBe('')
+  })
+})

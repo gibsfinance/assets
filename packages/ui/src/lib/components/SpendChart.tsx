@@ -8,7 +8,7 @@ export type SpendChartProps = { days: readonly UsageDay[] }
 
 /** Coordinates the chart is drawn in. The SVG stretches to the column, so only the proportions matter. */
 const CHART_WIDTH = 640
-const CHART_HEIGHT = 200
+const CHART_HEIGHT = 120
 
 /**
  * @param day - A day in `YYYY-MM-DD` form, read as UTC so the date does not shift with the viewer's zone.
@@ -35,7 +35,7 @@ export default function SpendChart({ days }: SpendChartProps) {
         preserveAspectRatio="none"
         role="img"
         aria-label={`Balance and spend over ${formatDayCount(days.length)}. Peak balance ${peakBalance}. Peak spend ${peakSpend} in a day.`}
-        className="h-56 w-full overflow-visible">
+        className="h-20 w-full overflow-visible">
         <line x1={0} x2={CHART_WIDTH} y1={CHART_HEIGHT} y2={CHART_HEIGHT} className="stroke-border-subtle" />
         {chart.bars.map((bar) => (
           <rect key={bar.day} x={bar.x} y={bar.y} width={bar.width} height={bar.height} className="fill-surface-active">
@@ -61,11 +61,11 @@ export default function SpendChart({ days }: SpendChartProps) {
         <span className="flex flex-wrap gap-x-6 gap-y-2">
           <span className="flex items-center gap-2 whitespace-nowrap">
             <span aria-hidden="true" className="h-0.5 w-4 rounded-full bg-accent-content" />
-            Balance from $0, peak {peakBalance}
+            Balance, peak {peakBalance}
           </span>
           <span className="flex items-center gap-2 whitespace-nowrap">
             <span aria-hidden="true" className="size-2.5 rounded-sm bg-surface-active" />
-            Spend a day from $0, peak {peakSpend}
+            Daily spend, peak {peakSpend}
           </span>
         </span>
         <span className="whitespace-nowrap tabular-nums">

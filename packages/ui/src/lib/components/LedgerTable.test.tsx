@@ -28,15 +28,15 @@ describe('LedgerTable', () => {
         ]}
       />,
     )
-    expect(screen.getByText('refund')).toBeTruthy()
+    expect(screen.getByText(/^refund, /)).toBeTruthy()
   })
 
   it('says so when there are no rows', () => {
     render(<LedgerTable status="ready" rows={[]} />)
-    expect(screen.getByText('No credit has been added or spent yet.')).toBeTruthy()
+    expect(screen.getByText('Nothing yet.')).toBeTruthy()
   })
 
-  it('shows each row with its amount, its chain name and a block explorer link, and no link when there is no transaction', () => {
+  it('shows each row with its label, its amount and a block explorer link, and no link when there is no transaction', () => {
     render(
       <LedgerTable
         status="ready"
@@ -58,10 +58,9 @@ describe('LedgerTable', () => {
         ]}
       />,
     )
-    expect(screen.getByText('Top-up')).toBeTruthy()
-    expect(screen.getByText('Charge')).toBeTruthy()
+    expect(screen.getByText(/^Top-up, /)).toBeTruthy()
+    expect(screen.getByText(/^Charge, /)).toBeTruthy()
     expect(screen.getByText('$10.00')).toBeTruthy()
-    expect(screen.getByText('Base')).toBeTruthy()
     expect(screen.getByTitle('0xabc').getAttribute('href')).toBe('https://basescan.org/tx/0xabc')
     expect(screen.getByText('-$0.50')).toBeTruthy()
     expect(screen.queryByText('—')).toBeNull()

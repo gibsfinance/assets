@@ -19,7 +19,7 @@ describe('TopUpForm', () => {
   it('refuses an amount under the minimum, with an alert, and submits nothing', () => {
     const onSubmit = vi.fn()
     render(<TopUpForm {...idle} onSubmit={onSubmit} />)
-    fireEvent.change(screen.getByLabelText(/Or another amount/), { target: { value: '0.5' } })
+    fireEvent.change(screen.getByLabelText('Other amount'), { target: { value: '0.5' } })
     fireEvent.click(screen.getByRole('button', { name: 'Top up' }))
     expect(onSubmit).not.toHaveBeenCalled()
     expect(screen.getByRole('alert').textContent).toContain('whole cents from $1 to $1,000')
@@ -28,9 +28,9 @@ describe('TopUpForm', () => {
   it('clears the alert and submits once the amount is valid', () => {
     const onSubmit = vi.fn()
     render(<TopUpForm {...idle} onSubmit={onSubmit} />)
-    fireEvent.change(screen.getByLabelText(/Or another amount/), { target: { value: 'nope' } })
+    fireEvent.change(screen.getByLabelText('Other amount'), { target: { value: 'nope' } })
     fireEvent.click(screen.getByRole('button', { name: 'Top up' }))
-    fireEvent.change(screen.getByLabelText(/Or another amount/), { target: { value: '2.50' } })
+    fireEvent.change(screen.getByLabelText('Other amount'), { target: { value: '2.50' } })
     fireEvent.click(screen.getByRole('button', { name: 'Top up' }))
     expect(onSubmit).toHaveBeenCalledWith(2.5)
     expect(screen.queryByRole('alert')).toBeNull()
@@ -44,7 +44,7 @@ describe('TopUpForm', () => {
 
   it('fills the amount from a preset, marks it pressed, and clears a refusal', () => {
     render(<TopUpForm {...idle} onSubmit={vi.fn()} />)
-    const input = screen.getByLabelText(/Or another amount/) as HTMLInputElement
+    const input = screen.getByLabelText('Other amount') as HTMLInputElement
     fireEvent.change(input, { target: { value: '0' } })
     fireEvent.click(screen.getByRole('button', { name: 'Top up' }))
     expect(screen.getByRole('alert')).toBeTruthy()
@@ -55,7 +55,7 @@ describe('TopUpForm', () => {
   })
   it('names the payment network generically while billing does not say which one', () => {
     render(<TopUpForm {...idle} networkName={null} onSubmit={vi.fn()} />)
-    expect(screen.getByText('The payment settles on the payment network.')).toBeTruthy()
+    expect(screen.getByText('Paid in USD Coin on the payment network.')).toBeTruthy()
   })
   it('shows an error and a notice from the last payment', () => {
     render(

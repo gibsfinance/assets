@@ -24,6 +24,7 @@ describe('item picture format comes from the bytes', () => {
   it('names a JPEG as a JPEG even when the address says .png', async () => {
     const service = createItemImageService({
       readContract: erc721With('data:application/json,' + encodeURIComponent('{"image":"https://img.test/a.png"}')),
+      readSolanaTokenUri: async () => null,
       fetchText: async () => null,
       loadRemote: async () => JPEG,
       sanitizeEmbedded: async () => ({ status: 'unavailable', message: 'unused' }),
@@ -35,6 +36,7 @@ describe('item picture format comes from the bytes', () => {
   it('loads a picture whose address has no extension', async () => {
     const service = createItemImageService({
       readContract: erc721With('data:application/json,' + encodeURIComponent('{"image":"https://img.test/picture"}')),
+      readSolanaTokenUri: async () => null,
       fetchText: async () => null,
       loadRemote: async () => JPEG,
       sanitizeEmbedded: async () => ({ status: 'unavailable', message: 'unused' }),
@@ -47,6 +49,7 @@ describe('item picture format comes from the bytes', () => {
     const svg = `data:image/svg+xml;base64,${Buffer.from('<svg/>').toString('base64')}`
     const service = createItemImageService({
       readContract: erc721With(`data:application/json,${encodeURIComponent(JSON.stringify({ image: svg }))}`),
+      readSolanaTokenUri: async () => null,
       fetchText: async () => null,
       loadRemote: async () => null,
       sanitizeEmbedded: async () => ({ status: 'sanitized', bytes: Buffer.from('not a picture') }),

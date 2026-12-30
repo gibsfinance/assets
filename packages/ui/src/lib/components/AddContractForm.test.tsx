@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, cleanup } from '@testing-library/react'
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import AddContractForm, { type AddContractFormProps } from './AddContractForm'
+import { PIN_CHAINS } from '../utils/pins'
+
+// The form reads its chains from the server; the tests give it the short list instead.
+vi.mock('../hooks/useItemChains', () => ({ useItemChains: () => PIN_CHAINS }))
 
 const ADDRESS = '0x7e6E0F1d8C54D2F9a6c8B0E5f2d1C3A4B5e6F708'
 
@@ -18,9 +22,10 @@ const trigger = () => document.querySelector('[aria-haspopup="menu"]') as HTMLEl
 afterEach(cleanup)
 
 describe('AddContractForm', () => {
-  it('asks for an address before it can check one', () => {
-    render(<AddContractForm {...props()} />)
-    expect(screen.getByText('Enter a contract address to check it.')).toBeTruthy()
+  it('shows no help text before an address is typed, and keeps the button off', () => {
+    const { container } = render(<AddContractForm {...props()} />)
+    expect(container.querySelector('#pin-address-help')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByRole('button', { name: 'Pin contract' })).toHaveProperty('disabled', true)
   })
   it('reports a complete address as a draft and an incomplete one as no draft', () => {

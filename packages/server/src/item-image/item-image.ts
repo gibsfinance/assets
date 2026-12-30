@@ -14,6 +14,7 @@ import { resolveItemImageSource, substituteErc1155Id, TransientFailure } from '.
 import { CONTRACT_URI_ABI, DECIMALS_ABI, ERC1155_URI_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI, OWNER_OF_ABI } from './abi'
 import { reportUnavailable as reportUnavailableToLog } from './unavailable-log'
 import { NO_DEADLINE } from './deadline'
+import { SOLANA_ITEM_CHAIN_ID } from './solana-item'
 
 /**
  * One item image request, already validated. A null token number asks for the collection's picture
@@ -39,9 +40,20 @@ export type ItemContractReader = (
   options: { deadline: AbortSignal },
 ) => Promise<ContractReadOutcome>
 
+/**
+ * Reads a contract for an EVM item. Solana items never read one, so the service for them is given
+ * `NO_CONTRACT_READER`, which answers unavailable if a Solana request ever reaches it.
+ */
+export const NO_CONTRACT_READER: ItemContractReader = async () => ({ ok: false, reason: 'unavailable' })
+
 /** The services the answer needs. */
 export interface ItemImageDependencies {
   readContract: ItemContractReader
+  /**
+   * The metadata address of a Solana mint, from its Token-2022 extension or its Metaplex record, or null when it
+   * names none. Throws `TransientFailure` when the JSON-RPC read fails.
+   */
+  readSolanaTokenUri: (address: `0x${string}`, options: { deadline: AbortSignal }) => Promise<string | null>
   /** Reads a metadata document's text. The read ends when `deadline` aborts. */
   fetchText: (uri: string, options: { deadline: AbortSignal }) => Promise<string | null>
   /** Sanitized bytes of a remote picture (`sharedRemoteImages.load`). */
@@ -328,11 +340,23 @@ export function createItemImageService(
     return typeof owner === 'string' ? 'no-token-metadata' : 'no-such-token'
   }
 
+  /** A Solana item is one mint, so its metadata address comes from the RPC and no contract is read. */
+  const solanaItemOf = async (
+    request: ItemImageRequest,
+    key: string,
+    deadline: AbortSignal,
+  ): Promise<ItemImageAnswer> => {
+    const tokenUri = await dependencies.readSolanaTokenUri(request.address, { deadline })
+    if (tokenUri === null) return rememberNotFound(key, 'no-token-metadata')
+    return pictureOf(tokenUri, key, deadline)
+  }
+
   const answerUncached = async (
     request: ItemImageRequest,
     key: string,
     deadline: AbortSignal,
   ): Promise<ItemImageAnswer> => {
+    if (request.chainId === SOLANA_ITEM_CHAIN_ID) return solanaItemOf(request, key, deadline)
     if (request.tokenNumber === null) return collectionOf(request, key, deadline)
     const standard = await standardOf(request.chainId, request.address, deadline)
     if (!standard) return rememberNotFound(key, 'not-an-item-contract')

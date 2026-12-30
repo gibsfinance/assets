@@ -55,7 +55,7 @@ export default function TopUpForm({ pending, error, notice, networkName, onSubmi
           ))}
         </div>
         <label htmlFor="top-up-amount" className="text-sm text-content-muted">
-          Or another amount, ${TOP_UP_MIN_DOLLARS} to ${TOP_UP_MAX_DOLLARS.toLocaleString('en-US')}
+          Other amount
         </label>
         <div className="flex flex-wrap gap-2">
           <input
@@ -73,11 +73,7 @@ export default function TopUpForm({ pending, error, notice, networkName, onSubmi
           </button>
         </div>
       </div>
-      <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm text-content-muted marker:text-content-subtle">
-        <li>Confirm the payment in your wallet.</li>
-        <li>The payment settles on {settlementNetwork}.</li>
-        <li>The credit appears in your balance.</li>
-      </ol>
+      <p className="text-sm text-content-muted">Paid in USD Coin on {settlementNetwork}.</p>
       {amountRejected && (
         <p role="alert" className="text-danger-strong">
           Enter whole cents from ${TOP_UP_MIN_DOLLARS} to ${TOP_UP_MAX_DOLLARS.toLocaleString('en-US')}, such as 10 or

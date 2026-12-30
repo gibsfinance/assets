@@ -130,6 +130,7 @@ falls back to the default.
 | `IMAGE_STORE_IPFS_API_URL` | provider's (`filebase`, `pinata`); required for `kubo` | `ipfs`: pinning API address |
 | `IMAGE_STORE_IPFS_GATEWAYS` | provider's; required for `kubo` | `ipfs`: comma-separated gateway addresses ending where the CID goes (`…/ipfs/`), tried in order |
 | `IMAGE_STORE_IPFS_API_TOKEN` | required for `filebase`, `pinata` (secret) | `ipfs`: bearer token |
+| `VALVE_RPC_KEY` | none (secret) | item pictures on any EVM chain: the valve.city keyed RPC proxy key. When set, a chain's first read address is `https://one.valve.city/rpc/<key>/evm/<id>` if the proxy answers `eth_chainId` for that chain (probed on first use, remembered 3 hours); then `RPC_<id>`, then viem's public address. Environment only, never logged (`item-image/item-chain.ts`) |
 | `DOCS_HOSTNAMES` | empty (off) | comma-separated host names that get the documentation site instead of the application (see "Documentation Site") |
 | `SOLANA_RPC_URL` | `https://api.mainnet-beta.solana.com` | `solana-metadata`: JSON-RPC address that reads mint accounts; may carry a key, so never logged; an address that is not http or https falls back to the default |
 | `SOLANA_RPC_INTERVAL_MS` | `250` | `solana-metadata`: gap between JSON-RPC requests, in milliseconds |

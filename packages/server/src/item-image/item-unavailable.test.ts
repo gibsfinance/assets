@@ -23,6 +23,7 @@ const serviceFor = ({
 }) =>
   createItemImageService({
     readContract: async () => ({ ok: true as const, value: contractUri }),
+    readSolanaTokenUri: async () => null,
     fetchText,
     loadRemote,
     sanitizeEmbedded: async () => {
@@ -65,6 +66,7 @@ describe('item picture unavailable answers', () => {
       sanitizeEmbedded: async () => {
         throw new Error('not reached in these tests')
       },
+      readSolanaTokenUri: async () => null,
       reportUnavailable: () => {},
     })
     await answer(collectionRequest, deadline)

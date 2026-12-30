@@ -33,8 +33,8 @@ describe('SpendChart', () => {
     expect(screen.getByRole('img').getAttribute('aria-label')).toBe(
       'Balance and spend over 2 days. Peak balance $10.00. Peak spend $0.50 in a day.',
     )
-    expect(screen.getByText('Balance from $0, peak $10.00')).toBeTruthy()
-    expect(screen.getByText('Spend a day from $0, peak $0.50')).toBeTruthy()
+    expect(screen.getByText('Balance, peak $10.00')).toBeTruthy()
+    expect(screen.getByText('Daily spend, peak $0.50')).toBeTruthy()
     expect(screen.getByText('Dec 26 to Dec 27')).toBeTruthy()
     expect(container.querySelectorAll('rect')).toHaveLength(2)
     expect(container.querySelector('path')).not.toBeNull()
