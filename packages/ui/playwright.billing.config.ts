@@ -14,7 +14,8 @@ export default defineConfig({
   reporter: process.env.CI
     ? [['list'], ['html', { open: 'never', outputFolder: './e2e/billing/playwright-report' }]]
     : 'list',
-  use: { baseURL: `http://localhost:${E2E_PORT}`, colorScheme: 'light' },
+  // Reduced motion ends the balance count-up at once, so a screenshot never catches the number mid-animation.
+  use: { baseURL: `http://localhost:${E2E_PORT}`, colorScheme: 'light', reducedMotion: 'reduce' },
   projects: [
     {
       name: 'chromium',
