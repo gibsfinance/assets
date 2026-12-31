@@ -27,6 +27,11 @@ const CRYPTOPUNKS_ADDRESS = '0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb'
 const CRYPTOPUNKS_DATA_ADDRESS = '0x16f5a35647d6f03d5d3da7b35409d65ba03af3b2'
 /** Punks are numbered 0 to 9999. */
 const CRYPTOPUNKS_LAST_TOKEN = 9999n
+/**
+ * Gas for one punk's picture read. The contract draws the picture on chain, and punk 1 needs about 14.5 million gas.
+ * A 30 million limit covers the heaviest punk sampled (punk 3535, about 15.9 million) with room to spare.
+ */
+const CRYPTOPUNKS_READ_GAS_LIMIT = 30_000_000n
 
 const cryptoPunks: KnownCollection = {
   standard: 'erc721',
@@ -37,6 +42,7 @@ const cryptoPunks: KnownCollection = {
       abi: PUNK_IMAGE_SVG_ABI,
       functionName: 'punkImageSvg',
       args: [tokenNumber],
+      gasLimit: CRYPTOPUNKS_READ_GAS_LIMIT,
     })
     return typeof value === 'string' ? value : undefined
   },

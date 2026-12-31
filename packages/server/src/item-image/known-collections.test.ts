@@ -41,6 +41,7 @@ describe('CryptoPunks reader', () => {
       abi: PUNK_IMAGE_SVG_ABI,
       functionName: 'punkImageSvg',
       args: [7n],
+      gasLimit: 30_000_000n,
     })
   })
 
