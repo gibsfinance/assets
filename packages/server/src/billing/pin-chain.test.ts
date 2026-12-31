@@ -146,3 +146,21 @@ describe('cleanContractName through readContractName', () => {
     expect(await readContractName(1, ADDRESS)).toBeNull()
   })
 })
+
+describe('detectPinStandard for known and pre-standard contracts', () => {
+  it('prices CryptoPunks as ERC-721 without a chain read', async () => {
+    reader.mockClear()
+    expect(await detectPinStandard(1, '0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb')).toBe('erc721')
+    expect(reader).not.toHaveBeenCalled()
+  })
+
+  it('finds ERC-721 for a contract with no item interface whose token one answers', async () => {
+    const read = vi.fn(async ({ functionName }: { functionName: string }): Promise<ContractReadOutcome> =>
+      functionName === 'tokenURI'
+        ? { ok: true, value: 'https://app.example/metadata/1' }
+        : { ok: false, reason: 'reverted' },
+    )
+    reader.mockImplementation(read)
+    expect(await detectPinStandard(137, ADDRESS)).toBe('erc721')
+  })
+})

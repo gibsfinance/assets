@@ -80,3 +80,17 @@ export const CONTRACT_NAME_ABI = [
     outputs: [{ name: '', type: 'string' }],
   },
 ] as const
+
+/**
+ * The CryptoPunks data contract's `punkImageSvg(uint16) returns (string)`: one punk's picture, as a `data:` address
+ * of SVG markup. The punks predate ERC-721, so this contract is the only place their pictures live.
+ */
+export const PUNK_IMAGE_SVG_ABI = [
+  {
+    type: 'function',
+    name: 'punkImageSvg',
+    stateMutability: 'view',
+    inputs: [{ name: 'index', type: 'uint16' }],
+    outputs: [{ name: '', type: 'string' }],
+  },
+] as const

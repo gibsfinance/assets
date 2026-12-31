@@ -10,7 +10,9 @@ import { REMOTE_IMAGE_SHED } from '../server/image/remote-image'
 import type { SanitizeAttempt } from '../server/image/sanitizer-pool'
 import { type ContractRead, type ContractReadOutcome } from './chain-reader'
 import { detectItemStandard, type ItemStandard } from './standards'
-import { resolveItemImageSource, substituteErc1155Id, TransientFailure } from './item-metadata'
+import { METADATA_MAX_BYTES, resolveItemImageSource, substituteErc1155Id, TransientFailure } from './item-metadata'
+import { parseDataUri } from './data-uri'
+import { knownCollectionOf, type KnownCollection } from './known-collections'
 import { CONTRACT_URI_ABI, DECIMALS_ABI, ERC1155_URI_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI, OWNER_OF_ABI } from './abi'
 import { reportUnavailable as reportUnavailableToLog } from './unavailable-log'
 import { NO_DEADLINE } from './deadline'
@@ -351,6 +353,24 @@ export function createItemImageService(
     return pictureOf(tokenUri, key, deadline)
   }
 
+  /**
+   * A token of a collection from before the standards. Its token numbers are checked here, and its picture is the
+   * `data:` SVG its own reader gives, which goes through the embedded-picture sanitizer like any other embedded picture.
+   */
+  const knownCollectionItemOf = async (
+    known: KnownCollection,
+    item: ItemImageRequest & { tokenNumber: bigint },
+    key: string,
+    deadline: AbortSignal,
+  ): Promise<ItemImageAnswer> => {
+    if (!known.hasToken(item.tokenNumber)) return { kind: 'not-found', reason: 'no-such-token' }
+    const pictureUri = await known.readPictureUri(item.tokenNumber, (read) => readOrThrow(item.chainId, read, deadline))
+    if (pictureUri === undefined) return rememberNotFound(key, 'no-picture')
+    const decoded = parseDataUri(pictureUri, { maxBytes: METADATA_MAX_BYTES })
+    if (typeof decoded === 'string') return rememberNotFound(key, 'refused-picture')
+    return sanitizedEmbedded(decoded.bytes, key)
+  }
+
   const answerUncached = async (
     request: ItemImageRequest,
     key: string,
@@ -358,9 +378,11 @@ export function createItemImageService(
   ): Promise<ItemImageAnswer> => {
     if (request.chainId === SOLANA_ITEM_CHAIN_ID) return solanaItemOf(request, key, deadline)
     if (request.tokenNumber === null) return collectionOf(request, key, deadline)
+    const item = { ...request, tokenNumber: request.tokenNumber }
+    const known = knownCollectionOf(request.chainId, request.address)
+    if (known) return knownCollectionItemOf(known, item, key, deadline)
     const standard = await standardOf(request.chainId, request.address, deadline)
     if (!standard) return rememberNotFound(key, 'not-an-item-contract')
-    const item = { ...request, tokenNumber: request.tokenNumber }
     const tokenUri = await tokenUriOf(item, standard, deadline)
     if (tokenUri === undefined) return rememberNotFound(key, await missingTokenUriReason(item, standard, deadline))
     return pictureOf(tokenUri, key, deadline)

@@ -18,6 +18,12 @@ Gib reads the contract's own answers and picks the first standard that fits:
 
 Collection pictures come from the contract's `contractURI`.
 
+## Contracts without the standard
+
+Some contracts predate ERC-165 or declare no item interface. Gib treats such a contract as ERC-721 when it answers for token 1 (`ownerOf(1)` or `tokenURI(1)`) and does not answer `decimals()`, so a plain ERC-20 is still refused. Aavegotchi on Polygon is served this way.
+
+CryptoPunks on Ethereum (`0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb`) has its own reader. Its tokens are numbered 0 to 9999; any other number answers `no-such-token`. Its picture is the SVG the CryptoPunks data contract holds on chain, and it goes through the same sanitizer as an embedded picture. A punk picture is 24 by 24 pixels of hard-edged art. A size or a conversion through `as=` is resampled, and the server does not yet choose nearest-neighbour scaling for it. Its pin is priced as ERC-721.
+
 ## Metadata
 
 The token document can be an HTTP or HTTPS address, an IPFS address (read through the gateways), or a `data:` address. Both `data:application/json` (base64 or plain text) and an embedded `data:image/...` picture are supported. A picture is sanitized before it is stored or sent, the same as a token logo.

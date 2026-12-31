@@ -190,3 +190,31 @@ describe('createChainReader public addresses', () => {
     expect(JSON.stringify(outcome)).not.toContain(key)
   })
 })
+
+describe('createChainReader per-request gas limit', () => {
+  it('uses the request gas limit instead of the cap, and does not forward the field to the call', async () => {
+    const read = vi.fn(async (_client: unknown, _request: unknown) => 'value')
+    const reader = createChainReader({
+      chain: chainWith(['https://rpc.example/key']),
+      timeoutMs: 10,
+      gasCap: 5n,
+      read: read as unknown as typeof readContract,
+    })
+    await reader({ ...request, gasLimit: 30n })
+    const sent = read.mock.calls[0]?.[1] as Record<string, unknown>
+    expect(sent).toMatchObject({ gas: 30n, functionName: 'f' })
+    expect(sent).not.toHaveProperty('gasLimit')
+  })
+
+  it('keeps the cap when a request gives no gas limit', async () => {
+    const read = vi.fn(async (_client: unknown, _request: unknown) => 'value')
+    const reader = createChainReader({
+      chain: chainWith(['https://rpc.example/key']),
+      timeoutMs: 10,
+      gasCap: 5n,
+      read: read as unknown as typeof readContract,
+    })
+    await reader(request)
+    expect(read.mock.calls[0]?.[1]).toMatchObject({ gas: 5n })
+  })
+})

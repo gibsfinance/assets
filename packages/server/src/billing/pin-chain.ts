@@ -6,6 +6,7 @@
 import { CONTRACT_NAME_ABI, DECIMALS_ABI, ERC165_ABI, ERC721_TOKEN_URI_ABI, OWNER_OF_ABI } from '../item-image/abi'
 import type { ContractReader } from '../item-image/chain-reader'
 import { createChainReaders, offeredChain } from '../item-image/chain-readers'
+import { knownCollectionOf } from '../item-image/known-collections'
 import { detectItemStandard, type ItemStandard } from '../item-image/standards'
 
 const PIN_CHAIN_TIMEOUT_MS = 5000
@@ -62,12 +63,17 @@ export const readerForChain = async (chainId: number): Promise<ContractReader> =
 /**
  * Detects the item standard of a contract on a configured chain.
  *
+ * A known pre-standard collection (CryptoPunks) is priced as its listed standard, without a chain read.
+ *
  * @param chainId The chain id; it must be offered (the caller checks with `offeredChain`).
  * @param address The contract address.
  * @returns The standard, or null when none is detected.
  */
-export const detectPinStandard = async (chainId: number, address: `0x${string}`): Promise<ItemStandard | null> =>
-  detectContractStandard(await readerForChain(chainId), address)
+export const detectPinStandard = async (chainId: number, address: `0x${string}`): Promise<ItemStandard | null> => {
+  const known = knownCollectionOf(chainId, address)
+  if (known) return known.standard
+  return detectContractStandard(await readerForChain(chainId), address)
+}
 
 /**
  * Reads a contract's `name()` on a configured chain. A refusal, or a result that is not text, is null.

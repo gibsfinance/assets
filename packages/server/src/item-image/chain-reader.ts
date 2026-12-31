@@ -24,6 +24,8 @@ export interface ContractRead {
   abi: Abi
   functionName: string
   args: readonly unknown[]
+  /** Most gas this read may use. Absent, the reader's cap applies; a known collection sets a larger one. */
+  gasLimit?: bigint
 }
 
 /** What a read came back with: the value, a revert (the contract refused), or no answer from the chain. */
@@ -85,7 +87,8 @@ export function createChainReader({
     // (viem's readContract takes no signal); the transport's timeoutMs bounds it.
     if (deadline.aborted) return { ok: false, reason: 'unavailable' }
     try {
-      const call = read(client, { ...request, gas: gasCap } as Parameters<typeof readContract>[1])
+      const { gasLimit = gasCap, ...contractRequest } = request
+      const call = read(client, { ...contractRequest, gas: gasLimit } as Parameters<typeof readContract>[1])
       const value: unknown = await untilAborted(call, deadline)
       return { ok: true, value }
     } catch (error) {

@@ -198,14 +198,23 @@ describe('createItemImageService', () => {
   })
 
   it('answers not-an-item-contract for a contract with no item standard, and does not read its token', async () => {
-    const readContract = contractWith({ supports: [] })
+    const readContract = contractWith({ supports: [], tokenUri: reverted })
     const answer = createItemImageService(dependenciesWith({ readContract }))
     expect(await answer(REQUEST)).toEqual({ kind: 'not-found', reason: 'not-an-item-contract' })
-    expect(readContract.mock.calls.map(([, read]) => read.functionName)).not.toContain('tokenURI')
+    expect(readContract.mock.calls.map(([, read]) => read.args)).not.toContainEqual([7n])
   })
 
-  it('treats a contract that reverts on supportsInterface as not an item contract', async () => {
-    const readContract = contractWith({ supportsOutcome: reverted })
+  it('serves a contract from before ERC-165 as ERC-721 when it answers for token one, as Aavegotchi does', async () => {
+    const readContract = contractWith({ supports: [INTERFACE_IDS.erc165], tokenUri: ok('https://meta.example/7.json') })
+    expect(await createItemImageService(dependenciesWith({ readContract }))(REQUEST)).toEqual({
+      kind: 'image',
+      mediaType: 'image/png',
+      bytes: PNG_BYTES,
+    })
+  })
+
+  it('treats a contract that reverts on supportsInterface as not an item contract when token one does not answer', async () => {
+    const readContract = contractWith({ supportsOutcome: reverted, tokenUri: reverted })
     expect(await createItemImageService(dependenciesWith({ readContract }))(REQUEST)).toEqual({
       kind: 'not-found',
       reason: 'not-an-item-contract',
@@ -432,5 +441,75 @@ describe('Solana items', () => {
         { deadline: AbortSignal.timeout(1000) },
       ),
     ).toEqual({ ok: false, reason: 'unavailable' })
+  })
+})
+
+describe('known pre-standard collections', () => {
+  const PUNK_ADDRESS = '0xb47e3cd837ddf8e4c57f05d70ab865de6e193bbb'
+  const PUNK_REQUEST: ItemImageRequest = { chainId: 1, address: PUNK_ADDRESS, tokenNumber: 1n }
+  const PUNK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="1" height="1"/></svg>'
+
+  /** A chain whose `punkImageSvg` answers `value` and whose other calls revert. */
+  const punkReader = (value: ContractReadOutcome) =>
+    vi.fn(async (_chainId: number, read: ContractRead): Promise<ContractReadOutcome> =>
+      read.functionName === 'punkImageSvg' ? value : reverted,
+    )
+
+  it('serves a punk as the SVG its data contract gives, through the embedded-picture sanitizer', async () => {
+    const readContract = punkReader(ok(`data:image/svg+xml;utf8,${PUNK_SVG}`))
+    const sanitizeEmbedded = vi.fn(async (bytes: Buffer) => ({ status: 'sanitized' as const, bytes }))
+    const answer = createItemImageService(dependenciesWith({ readContract, sanitizeEmbedded }))
+    expect(await answer(PUNK_REQUEST)).toEqual({
+      kind: 'image',
+      mediaType: 'image/svg+xml',
+      bytes: Buffer.from(PUNK_SVG),
+    })
+    expect(sanitizeEmbedded).toHaveBeenCalledWith(Buffer.from(PUNK_SVG), '.svg')
+    expect(readContract).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ functionName: 'punkImageSvg', args: [1n] }),
+      expect.anything(),
+    )
+  })
+
+  it('decodes a percent-encoded punk picture before sanitizing it', async () => {
+    const encoded = 'data:image/svg+xml;utf8,%3Csvg%20viewBox%3D%220%200%2024%2024%22%3E%3C%2Fsvg%3E'
+    const sanitizeEmbedded = vi.fn(async (bytes: Buffer) => ({ status: 'sanitized' as const, bytes }))
+    const answer = createItemImageService(dependenciesWith({ readContract: punkReader(ok(encoded)), sanitizeEmbedded }))
+    await answer(PUNK_REQUEST)
+    expect(sanitizeEmbedded).toHaveBeenCalledWith(Buffer.from('<svg viewBox="0 0 24 24"></svg>'), '.svg')
+  })
+
+  it('answers no-such-token for a number outside 0 to 9999, without reading the chain', async () => {
+    const readContract = punkReader(ok(''))
+    const answer = createItemImageService(dependenciesWith({ readContract }))
+    expect(await answer({ ...PUNK_REQUEST, tokenNumber: 10000n })).toEqual({
+      kind: 'not-found',
+      reason: 'no-such-token',
+    })
+    expect(readContract).not.toHaveBeenCalled()
+  })
+
+  it('answers no-picture when the data contract refuses the read', async () => {
+    const answer = createItemImageService(dependenciesWith({ readContract: punkReader(reverted) }))
+    expect(await answer(PUNK_REQUEST)).toEqual({ kind: 'not-found', reason: 'no-picture' })
+  })
+
+  it('answers unavailable when the chain cannot be reached', async () => {
+    const answer = createItemImageService(dependenciesWith({ readContract: punkReader(unavailable) }))
+    expect(await answer(PUNK_REQUEST)).toEqual({ kind: 'unavailable' })
+  })
+
+  it('refuses a punk picture that is not a data address', async () => {
+    const answer = createItemImageService(dependenciesWith({ readContract: punkReader(ok('ipfs://svg')) }))
+    expect(await answer(PUNK_REQUEST)).toEqual({ kind: 'not-found', reason: 'refused-picture' })
+  })
+
+  it('refuses a punk picture the sanitizer rejects', async () => {
+    const sanitizeEmbedded = vi.fn(async () => ({ status: 'refused' as const, message: 'refused' }))
+    const answer = createItemImageService(
+      dependenciesWith({ readContract: punkReader(ok(`data:image/svg+xml;utf8,${PUNK_SVG}`)), sanitizeEmbedded }),
+    )
+    expect(await answer(PUNK_REQUEST)).toEqual({ kind: 'not-found', reason: 'refused-picture' })
   })
 })
