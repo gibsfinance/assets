@@ -41,8 +41,20 @@ describe('detectItemStandard', () => {
     expect(await detectItemStandard(probesFor([], true, false))).toBeNull()
   })
 
-  it('does not call a contract ERC-404 when token 1 answers but there are no decimals', async () => {
-    expect(await detectItemStandard(probesFor([], false, true))).toBeNull()
+  it('detects ERC-721 without ERC-165 when token 1 answers and there are no decimals', async () => {
+    expect(await detectItemStandard(probesFor([], false, true))).toBe('erc721')
+  })
+
+  it('detects ERC-721 when ERC-165 declares no item interface and token 1 answers, as Aavegotchi does', async () => {
+    expect(await detectItemStandard(probesFor([INTERFACE_IDS.erc165], false, true))).toBe('erc721')
+  })
+
+  it('does not call an ERC-20 ERC-721 when ERC-165 declares no item interface and decimals answers', async () => {
+    expect(await detectItemStandard(probesFor([INTERFACE_IDS.erc165], true, true))).toBeNull()
+  })
+
+  it('does not call a contract ERC-721 when token 1 does not answer, whatever ERC-165 says', async () => {
+    expect(await detectItemStandard(probesFor([INTERFACE_IDS.erc165], false, false))).toBeNull()
   })
 
   it('detects nothing without ERC-165 support and without decimals', async () => {

@@ -4,6 +4,9 @@
  * found through their ERC-165 answers. ERC-404 has no interface id, so it is found when the contract
  * does not answer ERC-165, answers `decimals()` (as an ERC-20 does too) and answers for token 1 the way an ERC-721
  * does (`ownerOf` or `tokenURI`), which an ERC-20 never does. DN404 and ERC-7631 are not detected.
+ * A contract that declares none of those ids, and is not an ERC-20 (it does not answer `decimals()`), is taken as
+ * ERC-721 when it answers for token 1, as a contract from before ERC-165 does (Aavegotchi). The same rule
+ * applies when the contract does not answer ERC-165 at all, unless it answers `decimals()`, which makes it ERC-404.
  */
 
 /** Interface ids, from the EIP text (each is the XOR of its function selectors). */
@@ -44,26 +47,40 @@ export interface StandardProbes {
 /**
  * Detect the item standard. A contract that answers ERC-165 with a true to the invalid id is not
  * detected at all: its answers cannot be trusted. A contract without ERC-165 is ERC-404 when it
- * answers `decimals()`. Whether it really serves items is decided by its token read.
- * `decimals()` alone does not prove ERC-404 (an ERC-20 answers it too), so the ERC-721 answers are asked as well.
+ * answers `decimals()` and token 1, and ERC-721 when it answers token 1 but not `decimals()`.
+ * A contract that declares no item id is ERC-721 when it answers token 1 and not `decimals()`.
+ * `decimals()` alone does not prove ERC-404 (an ERC-20 answers it too), so the token 1 answers are asked as well.
  * shortcut: a contract whose token 1 is not minted yet is not detected, because both reads revert for it.
  *
  * @param probes The contract questions detection asks.
- * @returns The standard, or null when none is detected.
+ * @returns The standard, or null when none is detected. An ERC-721 found by the fallback is reported as `erc721`.
  */
-export async function detectItemStandard({
-  supportsInterface,
-  hasDecimals,
-  hasTokenOneBehaviour,
-}: StandardProbes): Promise<ItemStandard | null> {
+export async function detectItemStandard(probes: StandardProbes): Promise<ItemStandard | null> {
+  const { supportsInterface, hasDecimals, hasTokenOneBehaviour } = probes
   if (!(await supportsInterface(INTERFACE_IDS.erc165))) {
-    const isErc404 = (await hasDecimals()) && (await hasTokenOneBehaviour())
-    return isErc404 ? 'erc404' : null
+    const decimals = await hasDecimals()
+    if (!(await hasTokenOneBehaviour())) return null
+    return decimals ? 'erc404' : 'erc721'
   }
   if (await supportsInterface(INTERFACE_IDS.invalid)) return null
   if (await supportsInterface(INTERFACE_IDS.erc721)) return 'erc721'
   if (await supportsInterface(INTERFACE_IDS.erc1155)) return 'erc1155'
   if (await supportsInterface(INTERFACE_IDS.erc3525)) return 'erc3525'
   if (await supportsInterface(INTERFACE_IDS.erc6909)) return 'erc6909'
-  return null
+  return detectErc721Fallback(probes)
+}
+
+/**
+ * The fallback for a contract that declares no item interface: ERC-721 when it answers for token 1 and does
+ * not answer `decimals()` (an ERC-20 does, so it is excluded).
+ *
+ * @param probes The contract questions detection asks.
+ * @returns `erc721`, or null when the contract is an ERC-20 or does not answer for token 1.
+ */
+async function detectErc721Fallback({
+  hasDecimals,
+  hasTokenOneBehaviour,
+}: StandardProbes): Promise<ItemStandard | null> {
+  if (await hasDecimals()) return null
+  return (await hasTokenOneBehaviour()) ? 'erc721' : null
 }
